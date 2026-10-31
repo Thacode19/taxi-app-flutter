@@ -5,14 +5,55 @@ service cloud.firestore {
 
     match /users/{userId} {
       // Iedereen mag zijn eigen profiel lezen en schrijven
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      // Eigen profiel lezen
+      allow get: if request.auth != null &&
+        request.auth.uid == userId;
+
+
+      allow create: if request.auth != null &&
+  request.auth.uid == userId &&
+  request.resource.data.role in ['passenger', 'driver'] &&
+
+  (
+    request.resource.data.role == 'passenger'
+
+    ||
+
+    (
+      request.resource.data.role == 'driver' &&
+      request.resource.data.keys().hasAll([
+        'verificationStatus',
+        'earnings',
+        'isOnline'
+      ]) &&
+      request.resource.data.verificationStatus == 'pending' &&
+      request.resource.data.earnings == 0 &&
+      request.resource.data.isOnline == false
+    )
+  );
+
+      // Eigen profiel bijwerken, maar de rol mag niet veranderen
+      allow update: if request.auth != null &&
+  request.auth.uid == userId &&
+
+  !request.resource.data.diff(resource.data)
+    .affectedKeys().hasAny([
+      'role',
+      'verificationStatus',
+      'earnings'
+    ]);
+
+      // Gebruikers mogen hun profiel niet zelf verwijderen
+      allow delete: if false;
+
 
       // Chauffeursprofielen zijn zichtbaar voor elke ingelogde gebruiker
       allow read: if request.auth != null && resource.data.role == 'driver';
 
-      // Een admin mag ook andere profielen lezen en bijwerken
-      allow read, update: if request.auth != null &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+     // Alleen accounts met een Firebase Admin Custom Claim
+allow read, update: if request.auth != null &&
+  request.auth.token.get('admin', false) == true;
+
 
       // Een passagier mag na een rit alleen de rating-velden van een
       // chauffeur bijwerken — verder niets aan dat profiel
@@ -31,12 +72,58 @@ service cloud.firestore {
                      resource.data.status == 'searching'
                    );
 
-      allow update: if request.auth != null && (
-                       resource.data.passengerId == request.auth.uid ||
-                       resource.data.driverId == request.auth.uid ||
-                       (resource.data.status == 'searching' &&
-                        request.resource.data.driverId == request.auth.uid)
-                     );
+
+allow update: if request.auth != null && (
+  // Passagier mag alleen een zoekende rit annuleren.
+  (
+    resource.data.passengerId == request.auth.uid &&
+    resource.data.status == 'searching' &&
+    request.resource.data.diff(resource.data)
+      .affectedKeys().hasOnly(['status']) &&
+    request.resource.data.status == 'cancelled'
+  )
+
+  ||
+
+  // Tijdelijk: bestaande chauffeurslogica behouden.
+  (
+    resource.data.driverId == request.auth.uid &&
+  !request.resource.data.diff(resource.data)
+  .affectedKeys().hasAny([
+    'price',
+    'finalPrice'
+  ])
+  )
+
+  ||
+
+  // Tijdelijk: accepteren van beschikbare ritten.
+
+(
+  resource.data.status == 'searching' &&
+  resource.data.driverId == null &&
+
+  // Alleen een goedgekeurde chauffeur.
+  exists(
+    /databases/$(database)/documents/users/$(request.auth.uid)
+  ) &&
+  get(
+    /databases/$(database)/documents/users/$(request.auth.uid)
+  ).data.role == 'driver' &&
+  get(
+    /databases/$(database)/documents/users/$(request.auth.uid)
+  ).data.verificationStatus == 'approved' &&
+
+  // Chauffeur accepteert de rit voor zichzelf.
+  request.resource.data.driverId == request.auth.uid &&
+  request.resource.data.status == 'accepted' &&
+
+  // Geen andere gegevens wijzigen.
+  request.resource.data.diff(resource.data)
+    .affectedKeys().hasOnly(['driverId', 'status'])
+)
+
+);
 
       allow delete: if false;
     }

@@ -1,3 +1,58 @@
-{"firestore": {
-  "rules": "firestore.rules"
-},"flutter":{"platforms":{"android":{"default":{"projectId":"kingdontaxiservices","appId":"1:330348361795:android:23c4a8cd285f9f14ae3cf6","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"kingdontaxiservices","configurations":{"android":"1:330348361795:android:23c4a8cd285f9f14ae3cf6","ios":"1:330348361795:ios:5435ef26a036a9d2ae3cf6","macos":"1:330348361795:ios:5435ef26a036a9d2ae3cf6","web":"1:330348361795:web:65274c4cbd46f738ae3cf6","windows":"1:330348361795:web:6e62e039c6b015dfae3cf6"}}}}}}
+
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "kingdontaxiservices",
+          "appId": "1:330348361795:android:23c4a8cd285f9f14ae3cf6",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "kingdontaxiservices",
+          "configurations": {
+            "android": "1:330348361795:android:23c4a8cd285f9f14ae3cf6",
+            "ios": "1:330348361795:ios:5435ef26a036a9d2ae3cf6",
+            "macos": "1:330348361795:ios:5435ef26a036a9d2ae3cf6",
+            "web": "1:330348361795:web:65274c4cbd46f738ae3cf6",
+            "windows": "1:330348361795:web:6e62e039c6b015dfae3cf6"
+          }
+        }
+      }
+    }
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8085
+    },
+    "functions": {
+      "port": 5001
+    },
+    "ui": {
+      "port": 4000,
+      "enabled": true
+    }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "disallowLegacyRuntimeConfig": true,
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ],
+      "predeploy": [
+        "npm --prefix \"$RESOURCE_DIR\" run lint"
+      ]
+    }
+  ]
+}
