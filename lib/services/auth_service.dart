@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 class AuthService {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -32,9 +33,10 @@ class AuthService {
         'phone': phone.trim(),
         'email': email.trim(),
         'role': 'passenger',
+        'activeRideId': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
-
+      debugPrint('REGISTER DEBUG: Firestore write completed');
       return null; // success
     } on FirebaseAuthException catch (e) {
       return e.message;
@@ -43,41 +45,45 @@ class AuthService {
     }
   }
 
-Future<String?> registerDriver({
-  required String name,
-  required String email,
-  required String password,
-  required String phone,
-  required String vehicle,
-  required String licenseNumber,
-  required String plateNumber,
-}) async {
-  try {
-    final cred = await _auth.createUserWithEmailAndPassword(
-      email: email,
-      password: password,
-    );
+  Future<String?> registerDriver({
+    required String name,
+    required String email,
+    required String password,
+    required String phone,
+    required String vehicle,
+    required String licenseNumber,
+    required String plateNumber,
+  }) async {
+    try {
+      final cred = await _auth.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
 
-    await _firestore.collection('users').doc(cred.user!.uid).set({
-      'uid': cred.user!.uid,
-      'name': name,
-      'email': email,
-      'phone': phone.trim(),
-      'role': 'driver',
-      'vehicle': vehicle,
-      'licenseNumber': licenseNumber,
-      'plateNumber': plateNumber,
-      'verificationStatus': 'pending', // pending | approved | rejected
-      'isOnline': false,
-      'earnings': 0,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+      await _firestore.collection('users').doc(cred.user!.uid).set({
+        'uid': cred.user!.uid,
+        'name': name,
+        'email': email,
+        'phone': phone.trim(),
+        'role': 'driver',
+        'vehicle': vehicle,
+        'licenseNumber': licenseNumber,
+        'plateNumber': plateNumber,
+        'verificationStatus': 'pending', // pending | approved | rejected
+        'isOnline': false,
+        'earnings': 0,
+        'createdAt': FieldValue.serverTimestamp(),
+        'isActive': false,
+        'activeRideId': null,
+        'ratingSum': 0,
+        'ratingCount': 0,
+      });
 
-    return null;
-  } catch (e) {
-    return e.toString();
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
   }
-}
 
   // =========================
   // Login

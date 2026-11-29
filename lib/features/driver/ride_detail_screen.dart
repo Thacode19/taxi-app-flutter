@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'driver_ride_control.dart';
+import '../../services/zizzr_api_service.dart';
 
 class RideDetailScreen extends StatefulWidget {
   final String rideId;
@@ -53,7 +54,9 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
       }
 
       final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
       );
 
       if (!mounted) return;
@@ -67,7 +70,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
 
   /// Enige route die we tonen: van de chauffeur naar het ophaalpunt.
   Future<void> fetchDriverToPickupRoute(LatLng driver, LatLng pickup) async {
-    final key = '${driver.latitude},${driver.longitude}-'
+    final key =
+        '${driver.latitude},${driver.longitude}-'
         '${pickup.latitude},${pickup.longitude}';
     if (key == lastDriverRouteKey) return;
     lastDriverRouteKey = key;
@@ -86,13 +90,12 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         final coords =
             data['routes'][0]['geometry']['coordinates'] as List<dynamic>;
         final points = coords
-            .map<LatLng>((c) => LatLng(
-                  (c[1] as num).toDouble(),
-                  (c[0] as num).toDouble(),
-                ))
+            .map<LatLng>(
+              (c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
+            )
             .toList();
-        final distanceMeters =
-            (data['routes'][0]['distance'] as num).toDouble();
+        final distanceMeters = (data['routes'][0]['distance'] as num)
+            .toDouble();
 
         if (!mounted) return;
         setState(() {
@@ -103,10 +106,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           final bounds = LatLngBounds.fromPoints([driver, pickup]);
           mapController.fitCamera(
-            CameraFit.bounds(
-              bounds: bounds,
-              padding: const EdgeInsets.all(50),
-            ),
+            CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(50)),
           );
         });
       }
@@ -126,8 +126,10 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         'format': 'json',
       });
 
-      final response =
-          await http.get(url, headers: {'User-Agent': 'flutter_app'});
+      final response = await http.get(
+        url,
+        headers: {'User-Agent': 'flutter_app'},
+      );
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
@@ -135,7 +137,8 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         String readable = '';
 
         if (address != null) {
-          final road = address['road'] ??
+          final road =
+              address['road'] ??
               address['pedestrian'] ??
               address['suburb'] ??
               '';
@@ -162,52 +165,44 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
 
   Future<void> acceptRide(BuildContext context, String rideId) async {
     if (isAccepting) return;
+
     setState(() => isAccepting = true);
 
-    final rideRef = FirebaseFirestore.instance.collection('rides').doc(rideId);
-    bool success = false;
-
     try {
-      await FirebaseFirestore.instance.runTransaction((tx) async {
-        final snapshot = await tx.get(rideRef);
-        if (!snapshot.exists) throw Exception("Ride bestaat niet");
+      await ZizzrApiService.acceptRide(rideId: rideId);
 
-        final data = snapshot.data() as Map<String, dynamic>;
-        if (data['status'] != 'searching') throw Exception("Ride al gepakt");
+      if (!mounted || !context.mounted) return;
 
-        tx.update(rideRef, {
-          'status': 'accepted',
-          'driverId': widget.driverId,
-          'acceptedAt': FieldValue.serverTimestamp(),
-        });
-      });
-      success = true;
-    } catch (e) {
-      debugPrint("Accept error: $e");
-    }
-
-    if (!mounted) return;
-
-    if (!success) {
-      setState(() => isAccepting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Rit is al door iemand anders gepakt")),
-      );
-      Navigator.pop(context);
-      return;
-    }
-
-    // isAccepting blijft bewust 'true' tot aan de navigatie, om een
-    // korte terugflits naar de normale staat te voorkomen.
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => DriverRideControlScreen(
-          rideId: rideId,
-          driverId: widget.driverId,
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DriverRideControlScreen(
+            rideId: rideId,
+            driverId: widget.driverId,
+          ),
         ),
-      ),
-    );
+      );
+    } on ZizzrApiException catch (e) {
+      if (!mounted || !context.mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      debugPrint('Accept ride error: $e');
+
+      if (!mounted || !context.mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Rit accepteren mislukt. Probeer opnieuw.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => isAccepting = false);
+      }
+    }
   }
 
   @override
@@ -240,11 +235,18 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.info_outline, size: 60, color: Colors.orange),
+                    const Icon(
+                      Icons.info_outline,
+                      size: 60,
+                      color: Colors.orange,
+                    ),
                     const SizedBox(height: 16),
                     const Text(
                       "Deze rit is niet meer beschikbaar",
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 20),
@@ -263,8 +265,9 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
           final distanceKm = (data['distanceKm'] as num?)?.toDouble();
           final price = (data['price'] as num?)?.toDouble();
 
-          final pickupLatLng =
-              pickup != null ? LatLng(pickup.latitude, pickup.longitude) : null;
+          final pickupLatLng = pickup != null
+              ? LatLng(pickup.latitude, pickup.longitude)
+              : null;
           final destLatLng = destination != null
               ? LatLng(destination.latitude, destination.longitude)
               : null;
@@ -309,15 +312,21 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                                   point: driverLocation!,
                                   width: 50,
                                   height: 50,
-                                  child: const Icon(Icons.local_taxi,
-                                      color: Colors.black, size: 32),
+                                  child: const Icon(
+                                    Icons.local_taxi,
+                                    color: Colors.black,
+                                    size: 32,
+                                  ),
                                 ),
                               Marker(
                                 point: pickupLatLng,
                                 width: 60,
                                 height: 60,
-                                child: const Icon(Icons.person_pin_circle,
-                                    color: Colors.blue, size: 40),
+                                child: const Icon(
+                                  Icons.person_pin_circle,
+                                  color: Colors.blue,
+                                  size: 40,
+                                ),
                               ),
                             ],
                           ),
@@ -335,8 +344,11 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                           padding: const EdgeInsets.only(bottom: 6),
                           child: Row(
                             children: [
-                              const Icon(Icons.local_taxi,
-                                  size: 16, color: Colors.black87),
+                              const Icon(
+                                Icons.local_taxi,
+                                size: 16,
+                                color: Colors.black87,
+                              ),
                               const SizedBox(width: 6),
                               Text(
                                 "${driverToPickupKm!.toStringAsFixed(2)} km tot ophaalpunt",
@@ -355,7 +367,9 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                           child: Text(
                             "Jouw locatie wordt bepaald...",
                             style: TextStyle(
-                                fontSize: 13, color: Colors.black45),
+                              fontSize: 13,
+                              color: Colors.black45,
+                            ),
                           ),
                         ),
                       if (distanceKm != null)
@@ -368,21 +382,28 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                         ),
                       const SizedBox(height: 16),
 
-                      const Text("Ophalen bij",
-                          style: TextStyle(color: Colors.black54, fontSize: 13)),
+                      const Text(
+                        "Ophalen bij",
+                        style: TextStyle(color: Colors.black54, fontSize: 13),
+                      ),
                       const SizedBox(height: 4),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.person_pin_circle,
-                              color: Colors.blue, size: 20),
+                          const Icon(
+                            Icons.person_pin_circle,
+                            color: Colors.blue,
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: pickupLatLng == null
                                 ? const Text("Onbekend")
                                 : FutureBuilder<String>(
                                     future: getAddress(
-                                        pickupLatLng.latitude, pickupLatLng.longitude),
+                                      pickupLatLng.latitude,
+                                      pickupLatLng.longitude,
+                                    ),
                                     builder: (context, snap) => Text(
                                       snap.data ?? 'Adres laden...',
                                       style: const TextStyle(fontSize: 15),
@@ -394,21 +415,28 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
 
                       const SizedBox(height: 16),
 
-                      const Text("Bestemming",
-                          style: TextStyle(color: Colors.black54, fontSize: 13)),
+                      const Text(
+                        "Bestemming",
+                        style: TextStyle(color: Colors.black54, fontSize: 13),
+                      ),
                       const SizedBox(height: 4),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Icon(Icons.location_on,
-                              color: Colors.red, size: 20),
+                          const Icon(
+                            Icons.location_on,
+                            color: Colors.red,
+                            size: 20,
+                          ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: destLatLng == null
                                 ? const Text("Onbekend")
                                 : FutureBuilder<String>(
                                     future: getAddress(
-                                        destLatLng.latitude, destLatLng.longitude),
+                                      destLatLng.latitude,
+                                      destLatLng.longitude,
+                                    ),
                                     builder: (context, snap) => Text(
                                       snap.data ?? 'Adres laden...',
                                       style: const TextStyle(fontSize: 15),

@@ -27,17 +27,23 @@
     }
   },
   "emulators": {
-    "firestore": {
-      "port": 8085
-    },
-    "functions": {
-      "port": 5001
-    },
-    "ui": {
-      "port": 4000,
-      "enabled": true
-    }
+  "auth": {
+    "host": "127.0.0.1",
+    "port": 9099
   },
+  "firestore": {
+    "host": "127.0.0.1",
+    "port": 8085
+  },
+  "functions": {
+    "host": "127.0.0.1",
+    "port": 5001
+  },
+  "ui": {
+    "port": 4000,
+    "enabled": true
+  }
+},
   "functions": [
     {
       "source": "functions",
@@ -48,7 +54,8 @@
         ".git",
         "firebase-debug.log",
         "firebase-debug.*.log",
-        "*.local"
+        "*.local",
+        "*.backup.js"
       ],
       "predeploy": [
         "npm --prefix \"$RESOURCE_DIR\" run lint"

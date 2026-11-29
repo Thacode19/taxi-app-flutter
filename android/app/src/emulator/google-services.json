@@ -1,0 +1,23 @@
+﻿{
+  "project_info": {
+    "project_number": "1234567890",
+    "project_id": "demo-taxi-security",
+    "storage_bucket": "demo-taxi-security.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1234567890:android:demo",
+        "android_client_info": {
+          "package_name": "com.zizzr.app.emulator"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ]
+    }
+  ],
+  "configuration_version": "1"
+}

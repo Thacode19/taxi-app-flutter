@@ -2,6 +2,9 @@
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
+const { GeoPoint } = require("firebase/firestore");
+const { serverTimestamp } = require("firebase/firestore");
+
 
 const {
   initializeTestEnvironment,
@@ -389,6 +392,7 @@ test("Driver can accept available ride without changing price", async () => {
         rideDoc.update({
           driverId: driverId,
           status: "accepted",
+          acceptedAt: require("firebase/firestore").serverTimestamp(),
         })
       );
     } finally {
@@ -646,6 +650,753 @@ test("Driver cannot manipulate finalPrice", async () => {
         .update({
           finalPrice: 999999,
         })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+
+
+ // t14 - Driver cannot complete ride directly
+
+test("Driver cannot complete ride directly", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync(
+        path.join(__dirname, "..", "firestore.rules"),
+        "utf8"
+      ),
+    },
+  });
+
+  try {
+    const driverId = "test-driver-direct-completion";
+    const rideId = "test-ride-direct-completion";
+
+    // Maak een gestarte testrit aan zonder security rules.
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await context.firestore()
+        .collection("rides")
+        .doc(rideId)
+        .set({
+          passengerId: "test-passenger-direct-completion",
+          driverId: driverId,
+          status: "started",
+          liveDistanceKm: 5,
+          totalWaitSeconds: 360,
+        });
+    });
+
+    // Simuleer een ingelogde chauffeur.
+    const driver = testEnv.authenticatedContext(driverId);
+
+    // De chauffeur probeert de rit rechtstreeks af te ronden.
+    await assertFails(
+      driver.firestore()
+        .collection("rides")
+        .doc(rideId)
+        .update({
+          status: "completed",
+        })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+
+ // t15 - Driver cannot manipulate ride distance
+
+test("Driver cannot manipulate ride distance", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync(
+        path.join(__dirname, "..", "firestore.rules"),
+        "utf8"
+      ),
+    },
+  });
+
+  try {
+    const driverId = "test-driver-distance";
+    const rideId = "test-ride-distance";
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await context.firestore()
+        .collection("rides")
+        .doc(rideId)
+        .set({
+          passengerId: "test-passenger-distance",
+          driverId: driverId,
+          status: "started",
+          liveDistanceKm: 5,
+          totalWaitSeconds: 360,
+        });
+    });
+
+    const driver = testEnv.authenticatedContext(driverId);
+
+    // Probeer de afstand frauduleus te verhogen.
+    await assertFails(
+      driver.firestore()
+        .collection("rides")
+        .doc(rideId)
+        .update({
+          liveDistanceKm: 500,
+        })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+
+test("Driver cannot manipulate waiting fields directly", async () => {
+    const testEnv = await initializeTestEnvironment({
+      projectId: "demo-taxi-security",
+      firestore: {
+        host: "127.0.0.1",
+        port: 8085,
+        rules: readFileSync(
+          path.join(__dirname, "..", "firestore.rules"),
+          "utf8"
+        ),
+      },
+    });
+  
+    try {
+      const driverId = "test-driver-wait-security";
+      const rideId = "test-ride-wait-security";
+  
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+  
+        await db.collection("users").doc(driverId).set({
+          role: "driver",
+          verificationStatus: "approved",
+          isOnline: true,
+          earnings: 0,
+        });
+  
+        await db.collection("rides").doc(rideId).set({
+          passengerId: "test-passenger-wait-security",
+          driverId,
+          status: "started",
+          isWaiting: false,
+          currentWaitStartedAt: null,
+          totalWaitSeconds: 100,
+        });
+      });
+  
+      const driver = testEnv.authenticatedContext(driverId);
+  
+      const rideDoc = driver.firestore()
+        .collection("rides")
+        .doc(rideId);
+  
+      await assertFails(
+        rideDoc.update({ isWaiting: true })
+      );
+  
+      await assertFails(
+        rideDoc.update({
+          currentWaitStartedAt: new Date(),
+        })
+      );
+  
+      await assertFails(
+        rideDoc.update({
+          totalWaitSeconds: 999999,
+        })
+      );
+  
+      await assertFails(
+        rideDoc.update({
+          passengerId: "another-passenger",
+        })
+      );
+  
+      await assertFails(
+        rideDoc.update({
+          driverId: "another-driver",
+        })
+      );
+  
+    } finally {
+      await testEnv.cleanup();
+    }
+  });
+  
+  
+test("Driver cannot update GPS coordinates directly", async () => {
+    const testEnv = await initializeTestEnvironment({
+      projectId: "demo-taxi-security",
+      firestore: {
+        host: "127.0.0.1",
+        port: 8085,
+        rules: readFileSync(
+          path.join(__dirname, "..", "firestore.rules"),
+          "utf8"
+        ),
+      },
+    });
+  
+    try {
+      const driverId = "test-driver-location";
+      const rideId = "test-ride-location";
+  
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+  
+        await db.collection("users").doc(driverId).set({
+          role: "driver",
+          verificationStatus: "approved",
+          isOnline: true,
+          earnings: 0,
+        });
+  
+        await db.collection("rides").doc(rideId).set({
+          passengerId: "test-passenger-location",
+          driverId,
+          status: "started",
+          driverLat: 5.82,
+          driverLng: -55.20,
+        });
+      });
+  
+      const driver = testEnv.authenticatedContext(driverId);
+  
+      await assertFails(
+        driver.firestore()
+          .collection("rides")
+          .doc(rideId)
+          .update({
+            driverLat: 5.83,
+            driverLng: -55.21,
+          })
+      );
+    } finally {
+      await testEnv.cleanup();
+    }
+  });
+  
+  
+test("Approved driver can start an arrived ride", async () => {
+    const testEnv = await initializeTestEnvironment({
+      projectId: "demo-taxi-security",
+      firestore: {
+        host: "127.0.0.1",
+        port: 8085,
+        rules: readFileSync(
+          path.join(__dirname, "..", "firestore.rules"),
+          "utf8"
+        ),
+      },
+    });
+  
+    try {
+      const driverId = "test-driver-start-ride";
+      const rideId = "test-ride-start";
+  
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+  
+        await db.collection("users").doc(driverId).set({
+          role: "driver",
+          verificationStatus: "approved",
+          isOnline: true,
+          earnings: 0,
+        });
+  
+        await db.collection("rides").doc(rideId).set({
+          passengerId: "test-passenger-start",
+          driverId,
+          status: "arrived",
+        });
+      });
+  
+      const driver = testEnv.authenticatedContext(driverId);
+  
+      await assertSucceeds(
+        driver.firestore()
+          .collection("rides")
+          .doc(rideId)
+          .update({
+            status: "started",
+          })
+      );
+    } finally {
+      await testEnv.cleanup();
+    }
+  });
+
+  
+test("Approved driver can arrive and start ride with server timestamps", async () => {
+    const testEnv = await initializeTestEnvironment({
+      projectId: "demo-taxi-security",
+      firestore: {
+        host: "127.0.0.1",
+        port: 8085,
+        rules: readFileSync(
+          path.join(__dirname, "..", "firestore.rules"),
+          "utf8"
+        ),
+      },
+    });
+  
+    try {
+      const driverId = "test-driver-timestamps";
+      const rideId = "test-ride-timestamps";
+  
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+  
+        await db.collection("users").doc(driverId).set({
+          role: "driver",
+          verificationStatus: "approved",
+          isOnline: true,
+          earnings: 0,
+        });
+  
+        await db.collection("rides").doc(rideId).set({
+          passengerId: "test-passenger-timestamps",
+          driverId,
+          status: "accepted",
+        });
+      });
+  
+      const driver = testEnv.authenticatedContext(driverId);
+      const db = driver.firestore();
+      const rideDoc = db.collection("rides").doc(rideId);
+  
+      const firebase = require("firebase/compat/app");
+require("firebase/compat/firestore");
+const FieldValue = firebase.firestore.FieldValue;
+  
+      // Chauffeur arriveert.
+      await assertSucceeds(
+        rideDoc.update({
+          status: "arrived",
+          updatedAt: FieldValue.serverTimestamp(),
+          arrivedAt: FieldValue.serverTimestamp(),
+        })
+      );
+  
+      // Chauffeur start de rit.
+      await assertSucceeds(
+        rideDoc.update({
+          status: "started",
+          updatedAt: FieldValue.serverTimestamp(),
+          startedAt: FieldValue.serverTimestamp(),
+        })
+      );
+  
+    } finally {
+      await testEnv.cleanup();
+    }
+  });
+  
+  
+test("Driver cannot fake acceptedAt timestamp", async () => {
+    const testEnv = await initializeTestEnvironment({
+      projectId: "demo-taxi-security",
+      firestore: {
+        host: "127.0.0.1",
+        port: 8085,
+        rules: readFileSync(
+          path.join(__dirname, "..", "firestore.rules"),
+          "utf8"
+        ),
+      },
+    });
+  
+    try {
+      const driverId = "test-driver-fake-time";
+      const rideId = "test-ride-fake-time";
+  
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        const db = context.firestore();
+  
+        await db.collection("users").doc(driverId).set({
+          role: "driver",
+          verificationStatus: "approved",
+          isOnline: true,
+          earnings: 0,
+        });
+  
+        await db.collection("rides").doc(rideId).set({
+          passengerId: "test-passenger-fake-time",
+          driverId: null,
+          status: "searching",
+          price: 100,
+        });
+      });
+  
+      const driver = testEnv.authenticatedContext(driverId);
+  
+      await assertFails(
+        driver.firestore()
+          .collection("rides")
+          .doc(rideId)
+          .update({
+            driverId,
+            status: "accepted",
+            acceptedAt: new Date("2020-01-01T00:00:00Z"),
+          })
+      );
+    } finally {
+      await testEnv.cleanup();
+    }
+  });
+
+test("Approved driver cannot update driverLocation directly", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync(
+        path.join(__dirname, "..", "firestore.rules"),
+        "utf8"
+      ),
+    },
+  });
+
+  try {
+    const driverId = "test-driver-location-map";
+    const rideId = "test-ride-location-map";
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+
+      await db.collection("users").doc(driverId).set({
+        role: "driver",
+        verificationStatus: "approved",
+        isOnline: true,
+      });
+
+      await db.collection("rides").doc(rideId).set({
+        passengerId: "test-passenger-location-map",
+        driverId,
+        status: "started",
+        driverLocation: {
+          lat: 5.82,
+          lng: -55.20,
+        },
+      });
+    });
+
+    const driver = testEnv.authenticatedContext(driverId);
+
+    await assertFails(
+      driver.firestore()
+        .collection("rides")
+        .doc(rideId)
+        .update({
+          driverLocation: {
+            lat: 5.83,
+            lng: -55.21,
+          },
+        })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+test("Other driver cannot update assigned ride location", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync(
+        path.join(__dirname, "..", "firestore.rules"),
+        "utf8"
+      ),
+    },
+  });
+
+  try {
+    const assignedDriverId = "test-driver-location-owner";
+    const otherDriverId = "test-driver-location-other";
+    const rideId = "test-ride-location-protected";
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+
+      for (const driverId of [assignedDriverId, otherDriverId]) {
+        await db.collection("users").doc(driverId).set({
+          role: "driver",
+          verificationStatus: "approved",
+          isOnline: true,
+        });
+      }
+
+      await db.collection("rides").doc(rideId).set({
+        passengerId: "test-passenger-location-protected",
+        driverId: assignedDriverId,
+        status: "started",
+        driverLocation: {
+          lat: 5.82,
+          lng: -55.20,
+        },
+      });
+    });
+
+    const otherDriver = testEnv.authenticatedContext(otherDriverId);
+
+    await assertFails(
+      otherDriver.firestore()
+        .collection("rides")
+        .doc(rideId)
+        .update({
+          driverLocation: {
+            lat: 5.90,
+            lng: -55.30,
+          },
+        })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+test("Driver cannot update invalid GPS coordinates", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync(
+        path.join(__dirname, "..", "firestore.rules"),
+        "utf8"
+      ),
+    },
+  });
+
+  try {
+    const driverId = "test-driver-invalid-gps";
+    const rideId = "test-ride-invalid-gps";
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+
+      await db.collection("users").doc(driverId).set({
+        role: "driver",
+        verificationStatus: "approved",
+      });
+
+      await db.collection("rides").doc(rideId).set({
+        passengerId: "test-passenger-invalid-gps",
+        driverId,
+        status: "started",
+        driverLocation: {
+          lat: 5.82,
+          lng: -55.20,
+        },
+      });
+    });
+
+    const driver = testEnv.authenticatedContext(driverId);
+    const rideRef = driver.firestore().collection("rides").doc(rideId);
+
+    await assertFails(
+      rideRef.update({
+        driverLocation: {
+          lat: 150,
+          lng: -55.20,
+        },
+      })
+    );
+
+    await assertFails(
+      rideRef.update({
+        driverLocation: {
+          lat: 5.82,
+          lng: 200,
+        },
+      })
+    );
+
+    await assertFails(
+      rideRef.update({
+        driverLocation: {
+          lat: "fake",
+          lng: -55.20,
+        },
+      })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+test("Passenger cannot create ride with forged protected fields", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync(
+        path.join(__dirname, "..", "firestore.rules"),
+        "utf8"
+      ),
+    },
+  });
+
+  try {
+    const passengerId = "test-passenger-forged-create";
+    const passenger = testEnv.authenticatedContext(passengerId);
+
+    await assertFails(
+      passenger.firestore().collection("rides").add({
+        passengerId,
+        driverId: "fake-driver",
+        status: "started",
+        pickup: new GeoPoint(5.82, -55.20),
+        destination: new GeoPoint(5.85, -55.18),
+        distanceKm: 3,
+        price: 25,
+        liveDistanceKm: 9999,
+        finalPrice: 999999,
+        createdAt: new Date(),
+      })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+  
+
+test("Passenger can create a valid searching ride", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync(
+        path.join(__dirname, "..", "firestore.rules"),
+        "utf8"
+      ),
+    },
+  });
+
+  try {
+    const passengerId = "test-passenger-valid-create";
+    const passenger = testEnv.authenticatedContext(passengerId);
+
+    await assertSucceeds(
+      passenger.firestore().collection("rides").add({
+        passengerId,
+        driverId: null,
+        status: "searching",
+        pickup: new GeoPoint(5.82, -55.20),
+        destination: new GeoPoint(5.85, -55.18),
+        distanceKm: 4.5,
+        price: 35,
+        createdAt: serverTimestamp(),
+      })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+test("Driver cannot start ride while waiting", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync("../firestore.rules", "utf8"),
+    },
+  });
+
+  try {
+    const driverId = "test-driver-active-wait";
+    const rideId = "test-ride-active-wait";
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+
+      await db.collection("users").doc(driverId).set({
+        role: "driver",
+        verificationStatus: "approved",
+        isOnline: true,
+      });
+
+      await db.collection("rides").doc(rideId).set({
+        passengerId: "test-passenger-active-wait",
+        driverId,
+        status: "arrived",
+        isWaiting: true,
+      });
+    });
+
+    const driver = testEnv.authenticatedContext(driverId);
+
+    await assertFails(
+      driver.firestore()
+        .collection("rides")
+        .doc(rideId)
+        .update({
+          status: "started",
+          updatedAt: serverTimestamp(),
+          startedAt: serverTimestamp(),
+        })
+    );
+  } finally {
+    await testEnv.cleanup();
+  }
+});
+
+test("Driver cannot skip arrived status", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1",
+      port: 8085,
+      rules: readFileSync("../firestore.rules", "utf8"),
+    },
+  });
+
+  try {
+    const driverId = "driver-skip-arrived";
+    const rideId = "ride-skip-arrived";
+
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+
+      await db.collection("users").doc(driverId).set({
+        role: "driver",
+        verificationStatus: "approved",
+        isOnline: true,
+      });
+
+      await db.collection("rides").doc(rideId).set({
+        passengerId: "passenger-001",
+        driverId,
+        status: "accepted",
+        isWaiting: false,
+      });
+    });
+
+    const driver = testEnv.authenticatedContext(driverId);
+
+    await assertFails(
+      driver.firestore().collection("rides").doc(rideId).update({
+        status: "started",
+        updatedAt: serverTimestamp(),
+        startedAt: serverTimestamp(),
+      })
     );
   } finally {
     await testEnv.cleanup();

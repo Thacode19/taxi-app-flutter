@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import '../../utils/fare_calculator.dart';
 import 'driver_request_screen.dart';
+import '../../services/zizzr_api_service.dart';
 
 class DriverRideControlScreen extends StatefulWidget {
   final String rideId;
@@ -31,14 +32,35 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
   bool isCancelling = false;
   bool isTogglingWait = false;
 
+  // Voorkomt meerdere gelijktijdige verzoeken om een rit af te ronden.
+  bool isCompletingRide = false;
+
+  // Voorkomt overlappende GPS-verzoeken naar de Cloud Function.
+  bool _isSendingGps = false;
+  static const bool _useFirebaseEmulators = bool.fromEnvironment(
+    'USE_FIREBASE_EMULATORS',
+    defaultValue: false,
+  );
+
+  bool _isRefreshingArrivalGps = false;
+
   // Bijgehouden vanuit de Firestore-stream, gebruikt door de GPS-listener
   // om te beslissen of er afstand/kosten opgeteld moeten worden.
-  String _rideStatus = 'accepted';
+  //String _rideStatus = 'accepted';
   bool _isWaiting = false;
-
-  Position? _lastMeterPosition;
-  double _liveDistanceKm = 0;
-
+  // Nog geen ritstatus ontvangen vanuit Firestore.
+  // GPS wordt pas naar de server verstuurd na bevestiging van de status.
+  String _rideStatusForGps = 'unknown';
+  // Wordt true nadat GPS is ingeschakeld en toestemming is verleend.
+  bool _gpsPermissionReady = false;
+  // Voorkomt dat GPS meerdere keren wordt gestopt.
+  bool _isStoppingGps = false;
+  // Voorkomt gelijktijdige aanvragen van de eerste GPS-positie.
+  bool _isFetchingInitialGps = false;
+  //Position? _lastMeterPosition;
+  // Voorkomt dat de eerste GPS-opvraag bij iedere
+  // Firestore-update opnieuw wordt ingepland.
+  bool _initialGpsAfterStatusRequested = false;
   // Kaart: eigen live positie + route, wisselt mee per status.
   final MapController mapController = MapController();
   LatLng? myPosition;
@@ -56,12 +78,99 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
     });
   }
 
+  Future<bool> _sendGpsToServer(Position pos) async {
+    if (!_useFirebaseEmulators && pos.isMocked) {
+      debugPrint('Gesimuleerde GPS-locatie geweigerd.');
+      return false;
+    }
+    final canSendLiveGps =
+        _rideStatusForGps == 'accepted' ||
+        _rideStatusForGps == 'arrived' ||
+        _rideStatusForGps == 'started';
+
+    if (!canSendLiveGps) return false;
+
+    // Voorkom gelijktijdige GPS-verzoeken.
+    if (_isSendingGps) return false;
+
+    _isSendingGps = true;
+
+    try {
+      await ZizzrApiService.updateRideLocation(
+        rideId: widget.rideId,
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        accuracy: pos.accuracy,
+      );
+      debugPrint('GPS succesvol verzonden via Zizzr API');
+      return true;
+    } on ZizzrApiException catch (e) {
+      debugPrint('GPS API error: ${e.statusCode} ${e.message}');
+      return false;
+    } catch (e) {
+      debugPrint('GPS verzenden mislukt: $e');
+      return false;
+    } finally {
+      _isSendingGps = false;
+    }
+  }
+
+  Future<void> _sendCurrentGpsIfAvailable() async {
+    if (!mounted || !_gpsPermissionReady || _isRefreshingArrivalGps) {
+      return;
+    }
+
+    final canSendLiveGps =
+        _rideStatusForGps == 'accepted' ||
+        _rideStatusForGps == 'arrived' ||
+        _rideStatusForGps == 'started';
+
+    if (!canSendLiveGps || _isFetchingInitialGps) return;
+
+    _isFetchingInitialGps = true;
+
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        myPosition = LatLng(pos.latitude, pos.longitude);
+      });
+      if (_isRefreshingArrivalGps) return;
+      final gpsSent = await _sendGpsToServer(pos);
+
+      if (!gpsSent && mounted) {
+        debugPrint(
+          'Eerste GPS-verzending niet gelukt; nieuwe poging toegestaan.',
+        );
+
+        _initialGpsAfterStatusRequested = false;
+      }
+    } catch (e) {
+      debugPrint('Eerste GPS-positie ophalen mislukt: $e');
+
+      // Sta een nieuwe poging toe bij een volgende
+      // Firestore-update.
+      _initialGpsAfterStatusRequested = false;
+    } finally {
+      _isFetchingInitialGps = false;
+    }
+  }
+
   Future<void> startGps() async {
     if (liveGps != null) return;
 
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
-      _showError("Locatieservice is uitgeschakeld. Schakel het in om door te gaan.");
+      _showError(
+        "Locatieservice is uitgeschakeld. Schakel het in om door te gaan.",
+      );
       return;
     }
 
@@ -69,67 +178,49 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
 
     if (permission == LocationPermission.denied ||
         permission == LocationPermission.deniedForever) {
-      _showError("Locatiepermissie geweigerd. De rit kan niet worden bijgehouden.");
+      _showError(
+        "Locatiepermissie geweigerd. De rit kan niet worden bijgehouden.",
+      );
       return;
     }
+    // GPS-toestemming is verleend.
+    if (!mounted) return;
 
-    DateTime? lastUpdate;
+    _gpsPermissionReady = true;
 
-    liveGps = Geolocator.getPositionStream(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 10,
-      ),
-    ).listen((pos) async {
-      // Live kaart-marker: bij elke positie-update bijwerken, ongeacht
-      // de Firestore-schrijffrequentie hieronder.
-      if (mounted) {
-        setState(() => myPosition = LatLng(pos.latitude, pos.longitude));
-      }
+    debugPrint('GPS-permissie gereed');
 
-      // Kilometerteller: alleen optellen als de rit 'started' is EN er
-      // niet op dit moment een wachtpauze loopt (bijv. tussenstop).
-      if (_rideStatus == 'started' && !_isWaiting) {
-        if (_lastMeterPosition != null) {
-          final meters = Geolocator.distanceBetween(
-            _lastMeterPosition!.latitude,
-            _lastMeterPosition!.longitude,
-            pos.latitude,
-            pos.longitude,
-          );
-          _liveDistanceKm += meters / 1000;
-        }
-        _lastMeterPosition = pos;
-      } else {
-        // Tijdens wachten of vóór het starten: geen basispunt vasthouden,
-        // zodat na hervatten geen "sprong" wordt meegeteld.
-        _lastMeterPosition = null;
-      }
+    // Firestore kan de ritstatus al hebben geladen
+    // voordat de GPS-permissie beschikbaar was.
+    final hasActiveRideStatus =
+        _rideStatusForGps == 'accepted' ||
+        _rideStatusForGps == 'arrived' ||
+        _rideStatusForGps == 'started';
 
-      final now = DateTime.now();
-      if (lastUpdate == null ||
-          now.difference(lastUpdate!) > const Duration(seconds: 5)) {
-        lastUpdate = now;
-        try {
-          final update = <String, dynamic>{
-            'driverLocation': {'lat': pos.latitude, 'lng': pos.longitude},
-            'updatedAt': FieldValue.serverTimestamp(),
-          };
+    if (hasActiveRideStatus) {
+      _sendCurrentGpsIfAvailable();
+    }
+    // De eerste GPS-opvraag gebeurt zodra Firestore
+    // de ritstatus heeft bevestigd.
+    if (!mounted) return;
 
-          if (_rideStatus == 'started') {
-            update['liveDistanceKm'] = _liveDistanceKm;
-            update['liveFare'] = FareCalculator.liveFare(_liveDistanceKm);
+    liveGps =
+        Geolocator.getPositionStream(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 10,
+          ),
+        ).listen((pos) async {
+          // Werk de live locatie op de kaart bij.
+          if (mounted) {
+            setState(() => myPosition = LatLng(pos.latitude, pos.longitude));
           }
 
-          await FirebaseFirestore.instance
-              .collection('rides')
-              .doc(widget.rideId)
-              .update(update);
-        } catch (e) {
-          debugPrint("GPS error: $e");
-        }
-      }
-    });
+          // Verstuur GPS naar de beveiligde Cloud Function.
+          if (!_isRefreshingArrivalGps) {
+            await _sendGpsToServer(pos);
+          }
+        });
   }
 
   /// Route op de kaart: verandert mee met de fase van de rit.
@@ -137,7 +228,8 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
   /// - arrived:  van ophaalpunt naar bestemming (voorbeeld van de rit)
   /// - started:  van jouw (live) positie naar de bestemming
   Future<void> fetchRoute(LatLng start, LatLng end) async {
-    final key = '${start.latitude},${start.longitude}-'
+    final key =
+        '${start.latitude},${start.longitude}-'
         '${end.latitude},${end.longitude}';
     if (key == lastRouteKey) return;
     lastRouteKey = key;
@@ -156,10 +248,9 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
         final coords =
             data['routes'][0]['geometry']['coordinates'] as List<dynamic>;
         final points = coords
-            .map<LatLng>((c) => LatLng(
-                  (c[1] as num).toDouble(),
-                  (c[0] as num).toDouble(),
-                ))
+            .map<LatLng>(
+              (c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
+            )
             .toList();
 
         if (!mounted) return;
@@ -167,6 +258,25 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
       }
     } catch (e) {
       debugPrint("Route error: $e");
+    }
+  }
+
+  Future<void> _stopGpsSafely() async {
+    if (_isStoppingGps || liveGps == null) return;
+
+    _isStoppingGps = true;
+
+    try {
+      final subscription = liveGps;
+      liveGps = null;
+
+      await subscription?.cancel();
+
+      debugPrint('GPS-tracking gestopt na beëindiging rit.');
+    } catch (e) {
+      debugPrint('GPS stoppen mislukt: $e');
+    } finally {
+      _isStoppingGps = false;
     }
   }
 
@@ -180,189 +290,276 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
     );
   }
 
-  /// Sluit de huidige wachtperiode af (of dat nu de initiele aankomst-wacht
-  /// is, of een tussenstop tijdens de rit) en telt de verstreken tijd op
-  /// bij de totale wachttijd van de rit.
-  Future<Map<String, dynamic>> _endCurrentWaitPeriod(
-    Map<String, dynamic> rideData,
-  ) async {
-    final currentWaitStartedAt =
-        rideData['currentWaitStartedAt'] as Timestamp?;
-    final existingTotal =
-        (rideData['totalWaitSeconds'] as num?)?.toDouble() ?? 0;
-
-    double newTotal = existingTotal;
-    if (currentWaitStartedAt != null) {
-      final elapsed =
-          DateTime.now().difference(currentWaitStartedAt.toDate());
-      newTotal += elapsed.inSeconds;
-    }
-
-    final waitCost =
-        FareCalculator.calculateWaitCost(Duration(seconds: newTotal.round()));
-
-    return {
-      'totalWaitSeconds': newTotal,
-      'waitCost': waitCost,
-      'isWaiting': false,
-    };
-  }
-
+  // Alle wachtmutaties gebeuren via de Cloud Function.
+  // Let op: de backend accepteert alleen ritten met status 'started'.
   Future<void> setStatus(String status) async {
-    if (isUpdating) return;
+    if (isUpdating || isTogglingWait || isCancelling || isCompletingRide) {
+      return;
+    }
     setState(() => isUpdating = true);
 
     try {
-      final rideRef =
-          FirebaseFirestore.instance.collection('rides').doc(widget.rideId);
-      final rideSnap = await rideRef.get();
-      final rideData = rideSnap.data() as Map<String, dynamic>? ?? {};
+      final String action;
 
-      final update = <String, dynamic>{
-        'status': status,
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
+      switch (status) {
+        case 'arrived':
+          await _refreshGpsBeforeArrival();
 
-      if (status == 'arrived') {
-        // Start meteen de wachtklok bij aankomst.
-        update['arrivedAt'] = FieldValue.serverTimestamp();
-        update['isWaiting'] = true;
-        update['currentWaitStartedAt'] = FieldValue.serverTimestamp();
-        update['totalWaitSeconds'] = 0;
+          if (!mounted) return;
+
+          action = 'arrive';
+          break;
+        case 'started':
+          action = 'start';
+          break;
+
+        default:
+          throw StateError('Ongeldige statusovergang.');
       }
 
-      if (status == 'started') {
-        // Sluit de aankomst-wachtperiode af en start de kilometerteller.
-        update.addAll(await _endCurrentWaitPeriod(rideData));
-        update['startedAt'] = FieldValue.serverTimestamp();
+      final result = await ZizzrApiService.updateRideStatus(
+        rideId: widget.rideId,
+        action: action,
+      );
 
-        _liveDistanceKm = 0;
-        _lastMeterPosition = null;
-        update['liveDistanceKm'] = 0;
-        update['liveFare'] = FareCalculator.liveFare(0);
-      }
+      debugPrint('Zizzr status succesvol gewijzigd: $result');
 
-      _rideStatus = status;
-      _isWaiting = update['isWaiting'] == true;
-      // Nieuwe fase, dus de route moet opnieuw opgehaald worden.
-      lastRouteKey = null;
-      routePoints = [];
+      if (!mounted) return;
 
-      await rideRef.update(update);
+      setState(() {
+        lastRouteKey = null;
+        routePoints = [];
+      });
+    } on ZizzrApiException catch (e) {
+      debugPrint('Status API error: ${e.statusCode} ${e.message}');
 
-      if (status == 'completed') {
-        final finalSnap = await rideRef.get();
-        final finalData = finalSnap.data() as Map<String, dynamic>? ?? {};
-
-        final liveFareValue = (finalData['liveFare'] as num?)?.toDouble();
-        final basePrice = (finalData['price'] as num?)?.toDouble() ?? 0;
-        final storedWaitCost =
-            (finalData['waitCost'] as num?)?.toDouble() ?? 0;
-
-        final tripFare =
-            (liveFareValue != null && liveFareValue > 0) ? liveFareValue : basePrice;
-        final finalPrice = tripFare + storedWaitCost;
-
-        await rideRef.update({'finalPrice': finalPrice});
-
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(widget.driverId)
-            .update({'earnings': FieldValue.increment(finalPrice)});
-      }
-
-      if (status == 'completed' || status == 'cancelled') {
-        await liveGps?.cancel();
-        liveGps = null;
-        if (!mounted) return;
-        //_goToDashboard();
-        return;
+      if (mounted) {
+        _showError(e.message);
       }
     } catch (e) {
-      debugPrint("Status error: $e");
-      _showError("Er ging iets mis. Probeer opnieuw.");
-    }
+      debugPrint('Status error: $e');
 
-    if (mounted) setState(() => isUpdating = false);
+      if (mounted) {
+        _showError('Ritstatus wijzigen mislukt.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => isUpdating = false);
+      }
+    }
   }
 
-  /// Chauffeur zet de rit "on hold" tijdens een tussenstop van de passagier
-  /// (bijv. snel de winkel in). Kilometerteller pauzeert, wachtklok start.
+  Future<void> _refreshGpsBeforeArrival() async {
+    _isRefreshingArrivalGps = true;
+
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw ZizzrApiException(409, 'Schakel je GPS in om te arriveren.');
+      }
+
+      final permission = await Geolocator.checkPermission();
+
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        throw ZizzrApiException(409, 'Geef eerst toestemming voor je locatie.');
+      }
+
+      // Wacht totdat een eventueel lopend GPS-verzoek klaar is.
+      final deadline = DateTime.now().add(const Duration(seconds: 25));
+
+      while (_isSendingGps) {
+        if (!mounted || DateTime.now().isAfter(deadline)) {
+          throw ZizzrApiException(
+            409,
+            'GPS wordt nog bijgewerkt. Probeer opnieuw.',
+          );
+        }
+
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+
+      if (!mounted) {
+        throw StateError('Ritscherm gesloten.');
+      }
+
+      if (!_useFirebaseEmulators && position.isMocked) {
+        throw ZizzrApiException(
+          409,
+          'Gesimuleerde GPS-locaties zijn niet toegestaan.',
+        );
+      }
+
+      final age = DateTime.now().difference(position.timestamp);
+
+      if (age.isNegative || age > const Duration(seconds: 15)) {
+        throw ZizzrApiException(409, 'Geen actuele GPS-meting beschikbaar.');
+      }
+
+      if (!position.accuracy.isFinite ||
+          position.accuracy < 0 ||
+          position.accuracy > 30) {
+        throw ZizzrApiException(
+          409,
+          'GPS is onvoldoende nauwkeurig. Probeer opnieuw.',
+        );
+      }
+
+      setState(() {
+        myPosition = LatLng(position.latitude, position.longitude);
+      });
+
+      final sent = await _sendGpsToServer(position);
+
+      if (!sent) {
+        throw ZizzrApiException(
+          409,
+          'GPS-locatie kon niet worden bevestigd. Probeer opnieuw.',
+        );
+      }
+    } finally {
+      _isRefreshingArrivalGps = false;
+    }
+  }
+
+  Future<void> completeRide() async {
+    if (isCompletingRide || isUpdating || isTogglingWait) return;
+
+    setState(() => isCompletingRide = true);
+
+    try {
+      final result = await ZizzrApiService.completeRide(rideId: widget.rideId);
+
+      debugPrint('Rit succesvol afgerond: $result');
+
+      // Firestore levert automatisch de nieuwe ritstatus
+      // en definitieve prijs aan de bestaande StreamBuilder.
+      // We schrijven hier niets rechtstreeks naar Firestore.
+    } on ZizzrApiException catch (e) {
+      debugPrint('CompleteRide error: ${e.statusCode} ${e.message}');
+
+      if (mounted) {
+        _showError(e.message);
+      }
+    } catch (e) {
+      debugPrint('CompleteRide onverwachte fout: $e');
+
+      if (mounted) {
+        _showError('Rit afronden mislukt. Probeer opnieuw.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => isCompletingRide = false);
+      }
+    }
+  }
+
+  /// Start of stop een tussenstop via de beveiligde serverfunctie.
   Future<void> toggleMidRideWait() async {
-    if (isTogglingWait) return;
+    if (isTogglingWait || isUpdating) return;
     setState(() => isTogglingWait = true);
 
     try {
-      final rideRef =
-          FirebaseFirestore.instance.collection('rides').doc(widget.rideId);
+      final rideRef = FirebaseFirestore.instance
+          .collection('rides')
+          .doc(widget.rideId);
       final rideSnap = await rideRef.get();
-      final rideData = rideSnap.data() as Map<String, dynamic>? ?? {};
-      final currentlyWaiting = rideData['isWaiting'] == true;
-
-      if (currentlyWaiting) {
-        // Hervatten: sluit deze wachtperiode af.
-        final update = await _endCurrentWaitPeriod(rideData);
-        _isWaiting = false;
-        _lastMeterPosition = null; // voorkom sprong bij hervatten
-        await rideRef.update(update);
-      } else {
-        // Pauzeren: start een nieuwe wachtperiode.
-        _isWaiting = true;
-        await rideRef.update({
-          'isWaiting': true,
-          'currentWaitStartedAt': FieldValue.serverTimestamp(),
-        });
+      if (!rideSnap.exists) throw StateError('Rit niet gevonden.');
+      final rideData = rideSnap.data() ?? <String, dynamic>{};
+      if (rideData['status'] != 'started') {
+        throw StateError('De rit is nog niet gestart.');
       }
-    } catch (e) {
-      debugPrint("Wait toggle error: $e");
-      _showError("Er ging iets mis. Probeer opnieuw.");
-    }
 
-    if (mounted) setState(() => isTogglingWait = false);
+      final currentlyWaiting = rideData['isWaiting'] == true;
+      final action = currentlyWaiting ? 'stop' : 'start';
+      await ZizzrApiService.toggleRideWait(
+        rideId: widget.rideId,
+        action: action,
+      );
+
+      // De Firestore-stream levert de gezaghebbende nieuwe toestand.
+      // Wis het GPS-basisstation om afstandssprongen te vermijden.
+      //_lastMeterPosition = null;
+    } on ZizzrApiException catch (e) {
+      debugPrint('Wait function error: ${e.statusCode} ${e.message}');
+      _showError(e.message);
+    } catch (e) {
+      debugPrint('Wait toggle error: $e');
+      _showError('Wachtklok wijzigen mislukt. Probeer opnieuw.');
+    } finally {
+      if (mounted) setState(() => isTogglingWait = false);
+    }
   }
 
-  Future<void> cancelRide() async {
-    if (isCancelling) return;
+  Future<void> cancelRide({bool noShow = false}) async {
+    if (isCancelling || isUpdating || isCompletingRide || isTogglingWait) {
+      return;
+    }
 
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text("Rit annuleren?"),
-        content: const Text("Weet je zeker dat je de rit wilt annuleren?"),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text("Nee"),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text("Ja, annuleer", style: TextStyle(color: Colors.red)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm != true) return;
     setState(() => isCancelling = true);
 
     try {
-      await FirebaseFirestore.instance
-          .collection('rides')
-          .doc(widget.rideId)
-          .update({
-        'status': 'cancelled',
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(noShow ? 'Passagier niet verschenen?' : 'Rit annuleren?'),
+          content: Text(
+            noShow
+                ? 'Bevestig dat de passagier na 10 minuten niet is verschenen.'
+                : 'Weet je zeker dat je de rit wilt annuleren?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Nee'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text(
+                'Bevestigen',
+                style: TextStyle(color: Colors.red),
+              ),
+            ),
+          ],
+        ),
+      );
 
-      await liveGps?.cancel();
-      liveGps = null;
+      if (confirm != true || !mounted) return;
+
+      final result = await ZizzrApiService.cancelRide(
+        rideId: widget.rideId,
+        reason: noShow ? 'passenger_no_show' : 'driver_cancelled',
+      );
+
+      debugPrint('Rit succesvol geannuleerd: $result');
+
+      await _stopGpsSafely();
 
       if (!mounted) return;
+
       _goToDashboard();
+    } on ZizzrApiException catch (e) {
+      debugPrint('Cancel API error: ${e.statusCode} ${e.message}');
+
+      if (mounted) {
+        _showError(e.message);
+      }
     } catch (e) {
-      debugPrint("Cancel error: $e");
-      _showError("Annuleren mislukt. Probeer opnieuw.");
-      if (mounted) setState(() => isCancelling = false);
+      debugPrint('Cancel error: $e');
+
+      if (mounted) {
+        _showError('Annuleren mislukt. Probeer opnieuw.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => isCancelling = false);
+      }
     }
   }
 
@@ -393,19 +590,28 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
         onPressed: isUpdating ? null : () => setStatus(status),
         child: isUpdating
             ? const CircularProgressIndicator(color: Colors.white)
-            : Text(text, style: const TextStyle(fontSize: 18, color: Colors.white)),
+            : Text(
+                text,
+                style: const TextStyle(fontSize: 18, color: Colors.white),
+              ),
       ),
     );
   }
 
   String _statusLabel(String status) {
     switch (status) {
-      case 'accepted': return 'Geaccepteerd';
-      case 'arrived': return 'Gearriveerd';
-      case 'started': return 'Onderweg';
-      case 'completed': return 'Voltooid';
-      case 'cancelled': return 'Geannuleerd';
-      default: return status;
+      case 'accepted':
+        return 'Geaccepteerd';
+      case 'arrived':
+        return 'Gearriveerd';
+      case 'started':
+        return 'Onderweg';
+      case 'completed':
+        return 'Voltooid';
+      case 'cancelled':
+        return 'Geannuleerd';
+      default:
+        return status;
     }
   }
 
@@ -440,13 +646,43 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
 
             final data = snapshot.data!.data() as Map<String, dynamic>? ?? {};
             final status = data['status'] as String? ?? 'unknown';
-            final bool isFinished = status == 'completed' || status == 'cancelled';
+            // Houd de GPS-status gelijk aan de ritstatus in Firestore.
+            _rideStatusForGps = status;
+            // Vraag een GPS-positie op zodra Firestore de ritstatus bevestigt.
+            // Voer dit maximaal één keer uit.
+            if (!_initialGpsAfterStatusRequested &&
+                (status == 'accepted' ||
+                    status == 'arrived' ||
+                    status == 'started')) {
+              _initialGpsAfterStatusRequested = true;
 
-            _rideStatus = status;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                _sendCurrentGpsIfAvailable();
+              });
+            }
+            final bool isFinished =
+                status == 'completed' || status == 'cancelled';
+            // Stop GPS zodra Firestore bevestigt dat de rit is beëindigd.
+            if (isFinished && liveGps != null && !_isStoppingGps) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+
+                // Controleer opnieuw voordat de stopactie begint.
+                if (_rideStatusForGps == 'completed' ||
+                    _rideStatusForGps == 'cancelled') {
+                  _stopGpsSafely();
+                }
+              });
+            }
+
+            //_rideStatus = status;
+            //String _rideStatusForGps = 'accepted';
             _isWaiting = data['isWaiting'] == true;
 
-            final liveDistanceKm = (data['liveDistanceKm'] as num?)?.toDouble();
-            final liveFare = (data['liveFare'] as num?)?.toDouble();
+            final liveDistanceKm =
+                (data['liveDistanceKm'] as num?)?.toDouble() ?? 0.0;
+            //final liveFare = FareCalculator.liveFare(liveDistanceKm);
             final finalPrice = (data['finalPrice'] as num?)?.toDouble();
             final storedWaitCost = (data['waitCost'] as num?)?.toDouble() ?? 0;
             final totalWaitSeconds =
@@ -465,7 +701,19 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
             final liveWaitCost = FareCalculator.calculateWaitCost(
               Duration(seconds: liveWaitSeconds.round()),
             );
+            final liveFare =
+                FareCalculator.liveFare(liveDistanceKm) + liveWaitCost;
 
+            final canCancel = status == 'accepted' || status == 'arrived';
+
+            final canMarkNoShow =
+                status == 'arrived' &&
+                _isWaiting &&
+                currentWaitStartedAt != null &&
+                DateTime.now()
+                        .difference(currentWaitStartedAt.toDate())
+                        .inSeconds >=
+                    600;
             // ===============================
             // KAART-DATA: pickup/bestemming + route per fase
             // ===============================
@@ -496,11 +744,32 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
 
             Widget? actionBtn;
             if (status == 'accepted') {
-              actionBtn = _actionButton("Ik ben gearriveerd", "arrived", Colors.blue);
+              actionBtn = _actionButton(
+                "Ik ben gearriveerd",
+                "arrived",
+                Colors.blue,
+              );
             } else if (status == 'arrived') {
               actionBtn = _actionButton("Start Rit", "started", Colors.green);
             } else if (status == 'started' && !_isWaiting) {
-              actionBtn = _actionButton("Voltooi Rit", "completed", Colors.green.shade700);
+              actionBtn = SizedBox(
+                width: double.infinity,
+                height: 55,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green,
+                  ),
+                  onPressed: (isCompletingRide || isUpdating || isTogglingWait)
+                      ? null
+                      : completeRide,
+                  child: isCompletingRide
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text(
+                          'Rit afronden',
+                          style: TextStyle(fontSize: 18, color: Colors.white),
+                        ),
+                ),
+              );
             }
 
             return Column(
@@ -511,7 +780,8 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                     child: FlutterMap(
                       mapController: mapController,
                       options: MapOptions(
-                        initialCenter: myPosition ??
+                        initialCenter:
+                            myPosition ??
                             pickupPos ??
                             destinationPos ??
                             const LatLng(5.852, -55.203), // Paramaribo fallback
@@ -542,8 +812,11 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                 point: myPosition!,
                                 width: 50,
                                 height: 50,
-                                child: const Icon(Icons.local_taxi,
-                                    color: Colors.black, size: 34),
+                                child: const Icon(
+                                  Icons.local_taxi,
+                                  color: Colors.black,
+                                  size: 34,
+                                ),
                               ),
                             // Ophaalpunt: tonen zolang je er nog niet
                             // voorbij bent (accepted/arrived).
@@ -553,8 +826,11 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                 point: pickupPos,
                                 width: 55,
                                 height: 55,
-                                child: const Icon(Icons.person_pin_circle,
-                                    color: Colors.blue, size: 38),
+                                child: const Icon(
+                                  Icons.person_pin_circle,
+                                  color: Colors.blue,
+                                  size: 38,
+                                ),
                               ),
                             // Bestemming: relevant vanaf 'arrived' (voorbeeld
                             // van de rit) en tijdens 'started' (live).
@@ -564,8 +840,11 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                 point: destinationPos,
                                 width: 55,
                                 height: 55,
-                                child: const Icon(Icons.location_on,
-                                    color: Colors.red, size: 38),
+                                child: const Icon(
+                                  Icons.location_on,
+                                  color: Colors.red,
+                                  size: 38,
+                                ),
                               ),
                           ],
                         ),
@@ -585,7 +864,10 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
 
                         Text(
                           "Status: ${_statusLabel(status)}",
-                          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
 
                         if (status == 'unknown')
@@ -600,7 +882,7 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
 
                         // Live stopwatch, zichtbaar tijdens elke wachtperiode
                         // (aankomst-wacht óf een tussenstop tijdens de rit).
-                        if (_isWaiting && !isFinished) ...[
+                        if (_isWaiting && status == 'started') ...[
                           const SizedBox(height: 20),
                           Container(
                             width: double.infinity,
@@ -624,7 +906,9 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                   style: const TextStyle(
                                     fontSize: 32,
                                     fontWeight: FontWeight.bold,
-                                    fontFeatures: [FontFeature.tabularFigures()],
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
                                   ),
                                 ),
                                 Text(
@@ -644,13 +928,15 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                         ],
 
                         // Live kilometerteller, zichtbaar zodra de rit gestart is
-                        if (status == 'started' && liveDistanceKm != null) ...[
+                        if (status == 'started') ...[
                           const SizedBox(height: 20),
                           Container(
                             width: double.infinity,
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: _isWaiting ? Colors.grey.shade200 : Colors.green.shade50,
+                              color: _isWaiting
+                                  ? Colors.grey.shade200
+                                  : Colors.green.shade50,
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
                                 color: _isWaiting ? Colors.grey : Colors.green,
@@ -659,7 +945,9 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                             child: Column(
                               children: [
                                 Text(
-                                  _isWaiting ? "Live meter (gepauzeerd)" : "Live meter",
+                                  _isWaiting
+                                      ? "Live meter (gepauzeerd)"
+                                      : "Live meter",
                                   style: const TextStyle(color: Colors.black54),
                                 ),
                                 const SizedBox(height: 6),
@@ -670,15 +958,16 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                                if (liveFare != null)
-                                  Text(
-                                    "srd ${liveFare.toStringAsFixed(2)}",
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      color: _isWaiting ? Colors.black45 : Colors.green,
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                                Text(
+                                  "srd ${liveFare.toStringAsFixed(2)}",
+                                  style: TextStyle(
+                                    fontSize: 20,
+                                    color: _isWaiting
+                                        ? Colors.black45
+                                        : Colors.green,
+                                    fontWeight: FontWeight.bold,
                                   ),
+                                ),
                               ],
                             ),
                           ),
@@ -688,7 +977,10 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                           const SizedBox(height: 16),
                           Text(
                             "Totaal: srd ${finalPrice.toStringAsFixed(2)}",
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                           if (storedWaitCost > 0)
                             Text(
@@ -698,8 +990,65 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                         ],
 
                         const SizedBox(height: 30),
-
-                        if (actionBtn != null) actionBtn,
+                        if (status == 'arrived' && _isWaiting) ...[
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: Colors.orange.shade50,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.orange.shade200),
+                            ),
+                            child: Column(
+                              children: [
+                                const Icon(
+                                  Icons.timer_outlined,
+                                  color: Colors.orange,
+                                  size: 32,
+                                ),
+                                const SizedBox(height: 8),
+                                const Text(
+                                  'Wachten op passagier',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  '${(liveWaitSeconds ~/ 60).toString().padLeft(2, '0')}:'
+                                  '${(liveWaitSeconds.toInt() % 60).toString().padLeft(2, '0')}',
+                                  style: const TextStyle(
+                                    fontSize: 36,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  liveWaitSeconds < 120
+                                      ? 'Gratis wachttijd'
+                                      : 'Betaalde wachttijd',
+                                  style: TextStyle(
+                                    color: liveWaitSeconds < 120
+                                        ? Colors.green.shade700
+                                        : Colors.orange.shade800,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Wachtgeld: SRD ${liveWaitCost.toStringAsFixed(2)}',
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        ?actionBtn,
 
                         // Wachten/hervatten-knop — alleen tijdens een lopende rit
                         if (status == 'started') ...[
@@ -712,8 +1061,12 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                 foregroundColor: Colors.orange.shade800,
                                 side: BorderSide(color: Colors.orange.shade800),
                               ),
-                              onPressed: isTogglingWait ? null : toggleMidRideWait,
-                              icon: Icon(_isWaiting ? Icons.play_arrow : Icons.pause),
+                              onPressed: isTogglingWait
+                                  ? null
+                                  : toggleMidRideWait,
+                              icon: Icon(
+                                _isWaiting ? Icons.play_arrow : Icons.pause,
+                              ),
                               label: Text(
                                 _isWaiting
                                     ? "Doorgaan (tussenstop klaar)"
@@ -729,30 +1082,77 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                             width: double.infinity,
                             height: 55,
                             child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(backgroundColor: Colors.indigo),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.indigo,
+                              ),
                               onPressed: _goToDashboard,
-                              icon: const Icon(Icons.dashboard, color: Colors.white),
+                              icon: const Icon(
+                                Icons.dashboard,
+                                color: Colors.white,
+                              ),
                               label: const Text(
                                 "Terug naar Dashboard",
-                                style: TextStyle(fontSize: 18, color: Colors.white),
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
                           ),
                         ],
+                        if (status == 'arrived' && _isWaiting) ...[
+                          const SizedBox(height: 16),
 
-                        if (!isFinished) ...[
+                          if (!canMarkNoShow)
+                            const Text(
+                              'No-show beschikbaar na 10 minuten wachten.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.black54),
+                            ),
+
+                          if (canMarkNoShow)
+                            SizedBox(
+                              width: double.infinity,
+                              height: 55,
+                              child: OutlinedButton.icon(
+                                onPressed: isCancelling || isUpdating
+                                    ? null
+                                    : () => cancelRide(noShow: true),
+                                icon: const Icon(Icons.person_off_outlined),
+                                label: const Text('Passagier niet verschenen'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.red.shade700,
+                                ),
+                              ),
+                            ),
+                        ],
+                        if (canCancel) ...[
                           const SizedBox(height: 20),
                           SizedBox(
                             width: double.infinity,
                             height: 55,
                             child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-                              onPressed: isCancelling ? null : cancelRide,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.red,
+                              ),
+
+                              onPressed:
+                                  isCancelling ||
+                                      isUpdating ||
+                                      isCompletingRide ||
+                                      isTogglingWait
+                                  ? null
+                                  : cancelRide,
                               child: isCancelling
-                                  ? const CircularProgressIndicator(color: Colors.white)
+                                  ? const CircularProgressIndicator(
+                                      color: Colors.white,
+                                    )
                                   : const Text(
                                       "Annuleer Rit",
-                                      style: TextStyle(fontSize: 18, color: Colors.white),
+                                      style: TextStyle(
+                                        fontSize: 18,
+                                        color: Colors.white,
+                                      ),
                                     ),
                             ),
                           ),

@@ -1,0 +1,37 @@
+﻿GPS-TESTMATRIX — updateRideLocation
+
+1. Zonder authenticatie:
+   GPS-update weigeren.
+
+2. Verkeerde chauffeur:
+   GPS-update weigeren.
+
+3. Niet-goedgekeurde chauffeur:
+   GPS-update weigeren.
+
+4. Ritstatus accepted:
+   driverLocation bijwerken.
+   liveDistanceKm niet verhogen.
+   lastGpsPoint voor afstandsregistratie niet instellen.
+
+5. Ritstatus arrived:
+   driverLocation bijwerken.
+   liveDistanceKm niet verhogen.
+
+6. Ritstatus started, eerste GPS-punt:
+   driverLocation bijwerken.
+   lastGpsPoint instellen.
+   liveDistanceKm niet verhogen.
+
+7. Ritstatus started, volgende geldige GPS-punt:
+   driverLocation bijwerken.
+   Geldige afstand toevoegen.
+
+8. Tijdens wachttijd:
+   driverLocation bijwerken.
+   Geen betaalde afstand toevoegen.
+   Afstandsmeetpunt resetten of markeren voor hervatting.
+
+9. GPS-ruis:
+   Geen betaalde afstand toevoegen.
+   Live locatie afzonderlijk behandelen.

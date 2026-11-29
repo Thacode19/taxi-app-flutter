@@ -13,6 +13,7 @@ import 'package:taxi_passenger/features/auth/login_screen.dart';
 import './features/passenger/ride_tracking_screen.dart';
 import './features/passenger/passenger_history.dart';
 import './infoscreen.dart';
+import 'services/zizzr_api_service.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
@@ -79,8 +80,10 @@ class _MapScreenState extends State<MapScreen> {
       final existingRide = await FirebaseFirestore.instance
           .collection('rides')
           .where('passengerId', isEqualTo: user.uid)
-          .where('status',
-              whereIn: ['searching', 'accepted', 'arrived', 'started'])
+          .where(
+            'status',
+            whereIn: ['searching', 'accepted', 'arrived', 'started'],
+          )
           .limit(1)
           .get();
 
@@ -139,7 +142,9 @@ class _MapScreenState extends State<MapScreen> {
       }
 
       final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.bestForNavigation,
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.bestForNavigation,
+        ),
       );
 
       currentLocation = LatLng(position.latitude, position.longitude);
@@ -207,10 +212,9 @@ class _MapScreenState extends State<MapScreen> {
         final coords =
             data['routes'][0]['geometry']['coordinates'] as List<dynamic>;
         routePoints = coords
-            .map((e) => LatLng(
-                  (e[1] as num).toDouble(),
-                  (e[0] as num).toDouble(),
-                ))
+            .map(
+              (e) => LatLng((e[1] as num).toDouble(), (e[0] as num).toDouble()),
+            )
             .toList();
         routeDistance = (data['routes'][0]['distance'] as num).toDouble();
         routeDuration = (data['routes'][0]['duration'] as num).toDouble();
@@ -222,91 +226,82 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> orderTaxi() async {
+    if (isOrdering) return;
+
     if (currentLocation == null || searchedLocation == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Kies eerst een bestemming")),
+        const SnackBar(content: Text('Kies eerst een bestemming')),
       );
       return;
     }
 
-    User? user = FirebaseAuth.instance.currentUser;
+    final pickup = currentLocation!;
+    final destination = searchedLocation!;
 
-    if (user == null) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const LoginScreen()),
+    setState(() => isOrdering = true);
+
+    try {
+      User? user = FirebaseAuth.instance.currentUser;
+
+      if (user == null) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+        );
+
+        if (!mounted) return;
+
+        user = FirebaseAuth.instance.currentUser;
+
+        if (user == null) return;
+      }
+
+      final result = await ZizzrApiService.createRide(
+        pickupLatitude: pickup.latitude,
+        pickupLongitude: pickup.longitude,
+        destinationLatitude: destination.latitude,
+        destinationLongitude: destination.longitude,
       );
 
       if (!mounted) return;
 
-      user = FirebaseAuth.instance.currentUser;
-      if (user == null) return;
-    }
+      final rideId = result['rideId'] as String;
+      final status = result['status'] as String;
 
-    final existingRide = await FirebaseFirestore.instance
-        .collection('rides')
-        .where('passengerId', isEqualTo: user.uid)
-        .where('status', whereIn: ['searching', 'accepted', 'arrived', 'started'])
-        .limit(1)
-        .get();
+      if (result['existing'] == true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Je hebt al een actieve rit')),
+        );
+      }
 
-    if (!mounted) return;
-
-    if (existingRide.docs.isNotEmpty) {
-      final rideId = existingRide.docs.first.id;
-      final existingStatus = existingRide.docs.first.data()['status'];
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Je hebt al een actieve rit")),
-      );
-
-      Navigator.push(
+      await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => existingStatus == 'searching'
+          builder: (_) => status == 'searching'
               ? WaitingScreen(rideId: rideId)
               : RideTrackingScreen(rideId: rideId),
         ),
       );
-      return;
-    }
-
-    try {
-      setState(() => isOrdering = true);
-
-      final distanceKm = (routeDistance ?? 0) / 1000;
-      final price = FareCalculator.estimateFare(distanceKm);
-
-      final rideRef =
-          await FirebaseFirestore.instance.collection('rides').add({
-        'passengerId': user.uid,
-        'driverId': null,
-        'status': 'searching',
-        'pickup': GeoPoint(
-          currentLocation!.latitude,
-          currentLocation!.longitude,
-        ),
-        'destination': GeoPoint(
-          searchedLocation!.latitude,
-          searchedLocation!.longitude,
-        ),
-        'distanceKm': distanceKm,
-        'price': price,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
+    } on ZizzrApiException catch (e) {
       if (!mounted) return;
 
-      Navigator.push(
+      ScaffoldMessenger.of(
         context,
-        MaterialPageRoute(builder: (_) => WaitingScreen(rideId: rideRef.id)),
-      );
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
+      debugPrint('Order taxi error: $e');
+
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Taxi bestellen mislukt. Probeer opnieuw.'),
+        ),
+      );
     } finally {
-      if (mounted) setState(() => isOrdering = false);
+      if (mounted) {
+        setState(() => isOrdering = false);
+      }
     }
   }
 
@@ -396,7 +391,8 @@ class _MapScreenState extends State<MapScreen> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (context) => const TestScreen()),
+                              builder: (context) => const TestScreen(),
+                            ),
                           );
                         },
                       ),
@@ -542,7 +538,7 @@ class _MapScreenState extends State<MapScreen> {
               child: Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.95),
+                  color: Colors.white.withValues(alpha: 0.95),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
@@ -565,8 +561,7 @@ class _MapScreenState extends State<MapScreen> {
                 onPressed: isOrdering ? null : orderTaxi,
                 child: isOrdering
                     ? const CircularProgressIndicator()
-                    : const Text("Bestel Taxi",
-                        style: TextStyle(fontSize: 18)),
+                    : const Text("Bestel Taxi", style: TextStyle(fontSize: 18)),
               ),
             ),
           ),
@@ -597,14 +592,27 @@ class WaitingScreen extends StatelessWidget {
   const WaitingScreen({super.key, required this.rideId});
 
   Future<void> _cancelRide(BuildContext context) async {
-    await FirebaseFirestore.instance
-        .collection('rides')
-        .doc(rideId)
-        .update({'status': 'cancelled'});
+    try {
+      await ZizzrApiService.cancelPassengerRide(rideId: rideId);
 
-    if (!context.mounted) return;
+      if (!context.mounted) return;
 
-    Navigator.popUntil(context, (route) => route.isFirst);
+      Navigator.popUntil(context, (route) => route.isFirst);
+    } on ZizzrApiException catch (e) {
+      if (!context.mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (!context.mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Rit annuleren mislukt. Probeer opnieuw.'),
+        ),
+      );
+    }
   }
 
   Future<void> _confirmCancel(BuildContext context) async {
@@ -679,7 +687,10 @@ class WaitingScreen extends StatelessWidget {
                     const SizedBox(height: 16),
                     const Text(
                       "Rit geannuleerd",
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 24),
                     ElevatedButton(

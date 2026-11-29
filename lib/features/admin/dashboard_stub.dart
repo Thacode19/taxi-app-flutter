@@ -6,10 +6,15 @@ class AdminDashboard extends StatelessWidget {
   const AdminDashboard({super.key});
 
   Future<void> _setStatus(String uid, String status) async {
-    await FirebaseFirestore.instance.collection('users').doc(uid).update({
-      'verificationStatus': status,
-    });
-  }
+  await FirebaseFirestore.instance
+      .collection('users')
+      .doc(uid)
+      .update({
+    'verificationStatus': status,
+    'isActive': status == 'approved',
+    if (status != 'approved') 'isOnline': false,
+  });
+}
 
   @override
   Widget build(BuildContext context) {

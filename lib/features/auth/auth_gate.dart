@@ -7,7 +7,7 @@ import '../driver/driver_request_screen.dart';
 import '../driver/pending_approval_screen.dart';
 import '../admin/dashboard_stub.dart';
 import 'login_screen.dart';
-import 'package:firebase_crashlytics/firebase_crashlytics.dart';
+
 
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
@@ -17,22 +17,66 @@ class AuthGate extends StatelessWidget {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, authSnap) {
+        if (authSnap.hasError) {
+          return const Scaffold(
+            body: Center(
+              child: Padding(
+                padding: EdgeInsets.all(20),
+                child: Text(
+                  'Er is iets misgegaan bij het controleren van je account.\n'
+                  'Probeer het later opnieuw.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          );
+        }
+
+        if (authSnap.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
         if (!authSnap.hasData) {
           return const LoginScreen();
         }
 
         final uid = authSnap.data!.uid;
-FirebaseCrashlytics.instance.setUserIdentifier(uid);
+
         // Listen live so a driver's screen updates automatically the
         // moment an admin approves/rejects them, without needing to
         // restart the app.
         return StreamBuilder<DocumentSnapshot>(
-          stream:
-              FirebaseFirestore.instance.collection('users').doc(uid).snapshots(),
+          stream: FirebaseFirestore.instance
+              .collection('users')
+              .doc(uid)
+              .snapshots(),
           builder: (context, userSnap) {
-            if (!userSnap.hasData || !userSnap.data!.exists) {
+            if (userSnap.hasError) {
+              return Scaffold(
+                body: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(
+                      'Er is iets misgegaan bij het laden van je profiel.\n'
+                      'Controleer je internetverbinding en probeer het opnieuw.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            if (userSnap.connectionState == ConnectionState.waiting) {
               return const Scaffold(
                 body: Center(child: CircularProgressIndicator()),
+              );
+            }
+
+            if (!userSnap.hasData || !userSnap.data!.exists) {
+              return const Scaffold(
+                body: Center(child: Text('Gebruikersprofiel niet gevonden.')),
               );
             }
 
@@ -50,8 +94,18 @@ FirebaseCrashlytics.instance.setUserIdentifier(uid);
               }
               return DriverRequestScreen(driverId: uid);
             }
+            if (role == 'passenger') {
+              return const MapScreen();
+            }
 
-            return const MapScreen();
+            return const Scaffold(
+              body: Center(
+                child: Text(
+                  'Je account heeft geen geldige gebruikersrol. Neem contact op met de beheerder.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
           },
         );
       },

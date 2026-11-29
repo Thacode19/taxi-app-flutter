@@ -54,3 +54,51 @@ ios/Pods/
 android/.gradle/
 
 /security-tests/node_modules/
+
+# Local development backups
+*.bak
+*.backup
+
+# Temporary Firebase emulator scripts
+/functions/inspect-test-ride.cjs
+/functions/seed-*-temp.cjs
+/functions/seed-gps-ride.cjs
+/functions/seed-test-driver.cjs
+/functions/seed-test-ride.cjs
+# Firebase Emulator data - never commit local test databases
+/emulator-backup-*/
+/firebase-export-*/
+
+# Local Firebase credentials and service account keys
+**/serviceAccountKey.json
+**/*service-account*.json
+**/firebase-adminsdk-*.json
+
+# Local Firebase administrator setup scripts
+/functions/create-local-admin.cjs
+
+# Local Firebase test-data setup scripts
+/functions/accepted_test_setup.js
+
+# Zizzr local development
+emulator-backup/
+zizzr-checkpoint.patch
+zizzr-status.txt
+
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Private credentials
+serviceAccountKey.json
+service-account*.json
+firebase-adminsdk*.json
+
+# Local logs
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*

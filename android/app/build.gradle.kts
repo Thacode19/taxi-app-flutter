@@ -43,6 +43,19 @@ android {
         versionName = flutter.versionName
     }
 
+    flavorDimensions += "environment"
+
+    productFlavors {
+        create("emulator") {
+            dimension = "environment"
+            applicationIdSuffix = ".emulator"
+        }
+
+        create("production") {
+            dimension = "environment"
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = if (keystorePropertiesFile.exists()) {

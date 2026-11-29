@@ -1,131 +1,166 @@
+
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return signedIn() &&
+        request.auth.token.get('admin', false) == true;
+    }
+
+    function isApprovedDriver() {
+  return signedIn() &&
+    exists(
+      /databases/$(database)/documents/users/$(request.auth.uid)
+    ) &&
+    get(
+      /databases/$(database)/documents/users/$(request.auth.uid)
+    ).data.role == 'driver' &&
+    get(
+      /databases/$(database)/documents/users/$(request.auth.uid)
+    ).data.verificationStatus == 'approved' &&
+    get(
+      /databases/$(database)/documents/users/$(request.auth.uid)
+    ).data.isActive == true;
+}
+
+    function validPassengerRegistration() {
+      let data = request.resource.data;
+
+      return data.keys().hasOnly([
+        'name',
+        'phone',
+        'email',
+        'role',
+        'activeRideId',
+        'createdAt'
+      ]) &&
+      data.role == 'passenger' &&
+      data.name is string &&
+      data.phone is string &&
+      data.email is string &&
+      data.activeRideId == null &&
+      data.createdAt == request.time;
+    }
+
+    function validDriverRegistration(userId) {
+      let data = request.resource.data;
+
+      return data.keys().hasOnly([
+        'uid',
+        'name',
+        'email',
+        'phone',
+        'role',
+        'vehicle',
+        'licenseNumber',
+        'plateNumber',
+        'verificationStatus',
+        'isOnline',
+        'isActive',
+        'earnings',
+        'ratingSum',
+        'ratingCount',
+        'activeRideId',
+        'createdAt'
+      ]) &&
+      data.uid == userId &&
+      data.role == 'driver' &&
+      data.name is string &&
+      data.email is string &&
+      data.phone is string &&
+      data.vehicle is string &&
+      data.licenseNumber is string &&
+      data.plateNumber is string &&
+      data.verificationStatus == 'pending' &&
+      data.isOnline == false &&
+      data.isActive == false &&
+      data.earnings == 0 &&
+      data.ratingSum == 0 &&
+      data.ratingCount == 0 &&
+      data.activeRideId == null &&
+      data.createdAt == request.time;
+    }
+
     match /users/{userId} {
-      // Iedereen mag zijn eigen profiel lezen en schrijven
-      // Eigen profiel lezen
-      allow get: if request.auth != null &&
-        request.auth.uid == userId;
 
+      allow get: if isOwner(userId);
 
-      allow create: if request.auth != null &&
-  request.auth.uid == userId &&
-  request.resource.data.role in ['passenger', 'driver'] &&
+      allow create: if isOwner(userId) &&
+        (
+          validPassengerRegistration() ||
+          validDriverRegistration(userId)
+        );
+
+      
+allow update: if isOwner(userId) &&
+  request.resource.data.diff(resource.data)
+    .affectedKeys().hasOnly([
+      'name',
+      'phone',
+      'isOnline',
+      'lastActive'
+    ]) &&
+
+  request.resource.data.name is string &&
+  request.resource.data.phone is string &&
 
   (
-    request.resource.data.role == 'passenger'
-
+    !request.resource.data.diff(resource.data)
+      .affectedKeys().hasAny(['lastActive'])
     ||
-
     (
-      request.resource.data.role == 'driver' &&
-      request.resource.data.keys().hasAll([
-        'verificationStatus',
-        'earnings',
-        'isOnline'
-      ]) &&
-      request.resource.data.verificationStatus == 'pending' &&
-      request.resource.data.earnings == 0 &&
-      request.resource.data.isOnline == false
+      resource.data.role == 'driver' &&
+      request.resource.data.lastActive == request.time
+    )
+  ) &&
+
+  (
+    !request.resource.data.diff(resource.data)
+      .affectedKeys().hasAny(['isOnline'])
+    ||
+    (
+      resource.data.role == 'driver' &&
+      request.resource.data.isOnline is bool &&
+      (
+        request.resource.data.isOnline == false ||
+        (
+          resource.data.verificationStatus == 'approved' &&
+          resource.data.isActive == true
+        )
+      )
     )
   );
 
-      // Eigen profiel bijwerken, maar de rol mag niet veranderen
-      allow update: if request.auth != null &&
-  request.auth.uid == userId &&
+      
+      allow read, update: if isAdmin();
 
-  !request.resource.data.diff(resource.data)
-    .affectedKeys().hasAny([
-      'role',
-      'verificationStatus',
-      'earnings'
-    ]);
-
-      // Gebruikers mogen hun profiel niet zelf verwijderen
       allow delete: if false;
-
-
-      // Chauffeursprofielen zijn zichtbaar voor elke ingelogde gebruiker
-      allow read: if request.auth != null && resource.data.role == 'driver';
-
-     // Alleen accounts met een Firebase Admin Custom Claim
-allow read, update: if request.auth != null &&
-  request.auth.token.get('admin', false) == true;
-
-
-      // Een passagier mag na een rit alleen de rating-velden van een
-      // chauffeur bijwerken — verder niets aan dat profiel
-      allow update: if request.auth != null &&
-        resource.data.role == 'driver' &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ratingSum', 'ratingCount']);
     }
 
     match /rides/{rideId} {
-      allow create: if request.auth != null
-                    && request.resource.data.passengerId == request.auth.uid;
 
-      allow read: if request.auth != null && (
-                     resource.data.passengerId == request.auth.uid ||
-                     resource.data.driverId == request.auth.uid ||
-                     resource.data.status == 'searching'
-                   );
+  allow read: if signedIn() && (
+    resource.data.passengerId == request.auth.uid ||
+    resource.data.driverId == request.auth.uid ||
+    (
+      resource.data.status == 'searching' &&
+      isApprovedDriver()
+    )
+  );
 
+  allow read: if isAdmin();
 
-allow update: if request.auth != null && (
-  // Passagier mag alleen een zoekende rit annuleren.
-  (
-    resource.data.passengerId == request.auth.uid &&
-    resource.data.status == 'searching' &&
-    request.resource.data.diff(resource.data)
-      .affectedKeys().hasOnly(['status']) &&
-    request.resource.data.status == 'cancelled'
-  )
-
-  ||
-
-  // Tijdelijk: bestaande chauffeurslogica behouden.
-  (
-    resource.data.driverId == request.auth.uid &&
-  !request.resource.data.diff(resource.data)
-  .affectedKeys().hasAny([
-    'price',
-    'finalPrice'
-  ])
-  )
-
-  ||
-
-  // Tijdelijk: accepteren van beschikbare ritten.
-
-(
-  resource.data.status == 'searching' &&
-  resource.data.driverId == null &&
-
-  // Alleen een goedgekeurde chauffeur.
-  exists(
-    /databases/$(database)/documents/users/$(request.auth.uid)
-  ) &&
-  get(
-    /databases/$(database)/documents/users/$(request.auth.uid)
-  ).data.role == 'driver' &&
-  get(
-    /databases/$(database)/documents/users/$(request.auth.uid)
-  ).data.verificationStatus == 'approved' &&
-
-  // Chauffeur accepteert de rit voor zichzelf.
-  request.resource.data.driverId == request.auth.uid &&
-  request.resource.data.status == 'accepted' &&
-
-  // Geen andere gegevens wijzigen.
-  request.resource.data.diff(resource.data)
-    .affectedKeys().hasOnly(['driverId', 'status'])
-)
-
-);
-
-      allow delete: if false;
-    }
+  allow create, update, delete: if false;
+}
   }
 }

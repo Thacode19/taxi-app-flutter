@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../services/notification_service.dart';
 import '../../utils/fare_calculator.dart';
+//import 'package:cloud_functions/cloud_functions.dart';
+import 'package:taxi_passenger/services/zizzr_api_service.dart';
 
 class RideTrackingScreen extends StatefulWidget {
   final String rideId;
@@ -27,7 +29,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
   int selectedStars = 0;
   final commentController = TextEditingController();
   bool submittingRating = false;
-
+  bool isCancelling = false;
   String? _lastNotifiedStatus;
   bool _isFirstStatusUpdate = true;
 
@@ -64,34 +66,110 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
     }
   }
 
+  Future<void> cancelPassengerRide() async {
+    if (isCancelling) return;
+
+    setState(() => isCancelling = true);
+
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Rit annuleren?'),
+          content: const Text(
+            'Weet je zeker dat je deze rit wilt annuleren? '
+            'Er worden geen annuleringskosten in rekening gebracht.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Nee, behouden'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: TextButton.styleFrom(foregroundColor: Colors.red),
+              child: const Text('Ja, annuleren'),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted || confirmed != true) return;
+
+      await ZizzrApiService.cancelPassengerRide(rideId: widget.rideId);
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Je rit is geannuleerd.')));
+    } on ZizzrApiException catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: Colors.red),
+      );
+    } catch (e) {
+      debugPrint('Passenger cancellation error: $e');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Annuleren mislukt. Probeer opnieuw.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => isCancelling = false);
+      }
+    }
+  }
+
   Future<void> submitRating(String? driverId) async {
-    if (selectedStars == 0) return;
+    if (selectedStars < 1 || selectedStars > 5 || submittingRating) {
+      return;
+    }
+
     setState(() => submittingRating = true);
 
     try {
-      await FirebaseFirestore.instance
-          .collection('rides')
-          .doc(widget.rideId)
-          .update({
-        'rating': selectedStars,
-        'comment': commentController.text.trim(),
-        'ratedAt': FieldValue.serverTimestamp(),
-      });
+      await ZizzrApiService.submitRideRating(
+        rideId: widget.rideId,
+        stars: selectedStars,
+        comment: commentController.text.trim(),
+      );
 
-      if (driverId != null) {
-        await FirebaseFirestore.instance
-            .collection('users')
-            .doc(driverId)
-            .update({
-          'ratingSum': FieldValue.increment(selectedStars),
-          'ratingCount': FieldValue.increment(1),
-        });
-      }
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Bedankt! Je beoordeling is verstuurd.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } on ZizzrApiException catch (e) {
+      debugPrint('Zizzr API error: ${e.statusCode} ${e.message}');
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: Colors.red),
+      );
     } catch (e) {
-      debugPrint("Rating error: $e");
-    }
+      debugPrint('Rating error: $e');
 
-    if (mounted) setState(() => submittingRating = false);
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Verbinding mislukt. Probeer opnieuw.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => submittingRating = false);
+      }
+    }
   }
 
   @override
@@ -187,6 +265,56 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
         title: const Text("Taxi Tracking"),
         automaticallyImplyLeading: false,
       ),
+      bottomNavigationBar: StreamBuilder<DocumentSnapshot>(
+        stream: FirebaseFirestore.instance
+            .collection('rides')
+            .doc(widget.rideId)
+            .snapshots(),
+        builder: (context, snapshot) {
+          if (!snapshot.hasData || !snapshot.data!.exists) {
+            return const SizedBox.shrink();
+          }
+
+          final data = snapshot.data!.data() as Map<String, dynamic>;
+          final status = data['status'];
+
+          if (status != 'accepted' && status != 'arrived') {
+            return const SizedBox.shrink();
+          }
+
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: SizedBox(
+                height: 50,
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: isCancelling ? null : cancelPassengerRide,
+                  icon: isCancelling
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.close),
+                  label: Text(
+                    isCancelling ? 'Bezig met annuleren...' : 'Rit annuleren',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.red,
+                    side: const BorderSide(color: Colors.red),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+
       body: StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance
             .collection('rides')
@@ -209,8 +337,15 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
           final destination = data['destination'] as GeoPoint?;
           final driverLocation = data['driverLocation'];
           final driverId = data['driverId'] as String?;
+          final driver = data['driverInfo'] is Map
+              ? Map<String, dynamic>.from(data['driverInfo'] as Map)
+              : <String, dynamic>{};
+
+          final ratingCount = (driver['ratingCount'] as num?)?.toInt() ?? 0;
+
+          final avgRating = (driver['averageRating'] as num?)?.toDouble();
           final liveDistanceKm = (data['liveDistanceKm'] as num?)?.toDouble();
-          final liveFare = (data['liveFare'] as num?)?.toDouble();
+
           final finalPrice = (data['finalPrice'] as num?)?.toDouble();
           final waitCost = (data['waitCost'] as num?)?.toDouble();
           final isWaiting = data['isWaiting'] == true;
@@ -220,15 +355,20 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
               data['currentWaitStartedAt'] as Timestamp?;
 
           double liveWaitSeconds = totalWaitSeconds;
+
           if (isWaiting && currentWaitStartedAt != null) {
-            liveWaitSeconds += DateTime.now()
+            final elapsedSeconds = DateTime.now()
                 .difference(currentWaitStartedAt.toDate())
                 .inSeconds;
+
+            liveWaitSeconds += elapsedSeconds < 0 ? 0 : elapsedSeconds;
           }
           final liveWaitCost = FareCalculator.calculateWaitCost(
             Duration(seconds: liveWaitSeconds.round()),
           );
-
+          final liveFare = liveDistanceKm == null
+              ? null
+              : FareCalculator.liveFare(liveDistanceKm) + liveWaitCost;
           // ===============================
           // COMPLETED / CANCELLED
           // ===============================
@@ -241,12 +381,9 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
-                      status == 'completed'
-                          ? Icons.check_circle
-                          : Icons.cancel,
+                      status == 'completed' ? Icons.check_circle : Icons.cancel,
                       size: 90,
-                      color:
-                          status == 'completed' ? Colors.green : Colors.red,
+                      color: status == 'completed' ? Colors.green : Colors.red,
                     ),
                     const SizedBox(height: 20),
                     Text(
@@ -299,9 +436,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                         }),
                       ),
                       Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
                         child: TextField(
                           controller: commentController,
                           maxLines: 2,
@@ -334,8 +469,8 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                       const SizedBox(height: 20),
                     ],
                     ElevatedButton(
-                      onPressed: () => Navigator.popUntil(
-                          context, (route) => route.isFirst),
+                      onPressed: () =>
+                          Navigator.popUntil(context, (route) => route.isFirst),
                       child: const Text("Terug Home"),
                     ),
                   ],
@@ -348,9 +483,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
           // WACHTEN OP GPS
           // ===============================
           if (driverLocation == null) {
-            return const Center(
-              child: Text("Wachten op chauffeur GPS..."),
-            );
+            return const Center(child: Text("Wachten op chauffeur GPS..."));
           }
 
           // FIX: null-safety op driverLocation keys
@@ -395,8 +528,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
             children: [
               FlutterMap(
                 mapController: mapController,
-                options:
-                    MapOptions(initialCenter: driverPos, initialZoom: 15),
+                options: MapOptions(initialCenter: driverPos, initialZoom: 15),
                 children: [
                   TileLayer(
                     urlTemplate:
@@ -462,12 +594,9 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.95),
+                    color: Colors.white.withValues(alpha: 0.95),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: statusColor(status),
-                      width: 2,
-                    ),
+                    border: Border.all(color: statusColor(status), width: 2),
                   ),
                   child: Row(
                     children: [
@@ -512,8 +641,11 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.timer_outlined,
-                                size: 18, color: Colors.orange),
+                            const Icon(
+                              Icons.timer_outlined,
+                              size: 18,
+                              color: Colors.orange,
+                            ),
                             const SizedBox(width: 6),
                             Text(
                               _formatDuration(
@@ -554,7 +686,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                       vertical: 10,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.95),
+                      color: Colors.white.withValues(alpha: 0.95),
                       borderRadius: BorderRadius.circular(12),
                       boxShadow: const [
                         BoxShadow(color: Colors.black26, blurRadius: 6),
@@ -581,101 +713,80 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                 ),
 
               // Chauffeur-info onderaan
-              if (driverId != null)
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 16,
-                  child: StreamBuilder<DocumentSnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('users')
-                        .doc(driverId)
-                        .snapshots(),
-                    builder: (context, driverSnap) {
-                      if (!driverSnap.hasData || !driverSnap.data!.exists) {
-                        return const SizedBox.shrink();
-                      }
-
-                      final driver =
-                          driverSnap.data!.data() as Map<String, dynamic>;
-                      final ratingCount = driver['ratingCount'] ?? 0;
-                      final ratingSum = driver['ratingSum'] ?? 0;
-                      final avgRating = ratingCount > 0
-                          ? (ratingSum / ratingCount)
-                          : null;
-
-                      return Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.95),
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Colors.black26,
-                              blurRadius: 6,
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            const CircleAvatar(
-                              radius: 24,
-                              child: Icon(Icons.person),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    driver['name'] ?? 'Chauffeur',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
-                                    ),
+if (driverId != null)
+  Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 16,
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.95),
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black26, blurRadius: 6),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          const CircleAvatar(
+                            radius: 24,
+                            child: Icon(Icons.person),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  driver['name'] ?? 'Chauffeur',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
                                   ),
-                                  if (avgRating != null)
-                                    Row(
-                                      children: [
-                                        const Icon(Icons.star,
-                                            size: 14, color: Colors.amber),
-                                        const SizedBox(width: 2),
-                                        Text(
-                                          "${avgRating.toStringAsFixed(1)} ($ratingCount)",
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: Colors.black54,
-                                          ),
+                                ),
+                                if (avgRating != null)
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.star,
+                                        size: 14,
+                                        color: Colors.amber,
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Text(
+                                        "${avgRating.toStringAsFixed(1)} ($ratingCount)",
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Colors.black54,
                                         ),
-                                      ],
-                                    ),
-                                  Text(
-                                    "${driver['vehicle'] ?? ''}"
-                                    "${driver['plateNumber'] != null ? ' • ${driver['plateNumber']}' : ''}",
-                                    style: const TextStyle(
-                                      color: Colors.black54,
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
+                                Text(
+                                  "${driver['vehicle'] ?? ''}"
+                                  "${driver['plateNumber'] != null ? ' • ${driver['plateNumber']}' : ''}",
+                                  style: const TextStyle(color: Colors.black54),
+                                ),
+                              ],
                             ),
-                            if (driver['phone'] != null)
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  const Icon(Icons.phone, size: 18),
-                                  Text(
-                                    driver['phone'],
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      );
-                    },
+                          ),
+                          if (driver['phone'] is String &&
+                              (driver['phone'] as String).isNotEmpty)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                const Icon(Icons.phone, size: 18),
+                                Text(
+                                  driver['phone'],
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
             ],
           );
         },

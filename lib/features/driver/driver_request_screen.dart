@@ -1,5 +1,3 @@
-
-
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -41,23 +39,28 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
         .where('status', isEqualTo: 'searching')
         .orderBy('createdAt')
         .snapshots()
-        .listen((snap) {
-      // De allereerste snapshot bevat altijd alle al-bestaande ritten
-      // als 'added' — die willen we niet als nieuw melden.
-      if (_isFirstRideSnapshot) {
-        _isFirstRideSnapshot = false;
-        return;
-      }
+        .listen(
+          (snap) {
+            // De allereerste snapshot bevat altijd alle al-bestaande ritten
+            // als 'added' — die willen we niet als nieuw melden.
+            if (_isFirstRideSnapshot) {
+              _isFirstRideSnapshot = false;
+              return;
+            }
 
-      for (final change in snap.docChanges) {
-        if (change.type == DocumentChangeType.added) {
-          NotificationService().show(
-            title: "Nieuwe rit beschikbaar!",
-            body: "Er staat een rit klaar om te accepteren.",
-          );
-        }
-      }
-    });
+            for (final change in snap.docChanges) {
+              if (change.type == DocumentChangeType.added) {
+                NotificationService().show(
+                  title: "Nieuwe rit beschikbaar!",
+                  body: "Er staat een rit klaar om te accepteren.",
+                );
+              }
+            }
+          },
+          onError: (Object error) {
+            debugPrint('Nieuwe ritten listener: $error');
+          },
+        );
   }
 
   @override
@@ -92,7 +95,11 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
         String readable = '';
 
         if (address != null) {
-          final road = address['road'] ?? address['pedestrian'] ?? address['suburb'] ?? '';
+          final road =
+              address['road'] ??
+              address['pedestrian'] ??
+              address['suburb'] ??
+              '';
           final house = address['house_number'] ?? '';
           readable = house.isNotEmpty ? '$road $house' : road;
         }
@@ -143,8 +150,10 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (_) => DriverRideControlScreen(rideId: rides.docs.first.id,
-           driverId: widget.driverId),
+          builder: (_) => DriverRideControlScreen(
+            rideId: rides.docs.first.id,
+            driverId: widget.driverId,
+          ),
         ),
       );
       return;
@@ -173,9 +182,7 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
             onPressed: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (_) => const DriverHistoryScreen(),
-                ),
+                MaterialPageRoute(builder: (_) => const DriverHistoryScreen()),
               );
             },
           ),
@@ -200,7 +207,10 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
               SwitchListTile(
                 title: Text(
                   isOnline ? "🟢 Online" : "🔴 Offline",
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 value: isOnline,
                 onChanged: (v) => setOnline(v),
@@ -221,8 +231,19 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                             .orderBy('createdAt')
                             .snapshots(),
                         builder: (context, snap) {
+                          if (snap.hasError) {
+                            return const Center(
+                              child: Text(
+                                'Je hebt momenteel geen toegang tot beschikbare ritten.',
+                                textAlign: TextAlign.center,
+                              ),
+                            );
+                          }
+
                           if (!snap.hasData) {
-                            return const Center(child: CircularProgressIndicator());
+                            return const Center(
+                              child: CircularProgressIndicator(),
+                            );
                           }
 
                           final docs = snap.data!.docs;
@@ -247,7 +268,8 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                                   .toStringAsFixed(2);
 
                               final pickup = data['pickup'] as GeoPoint?;
-                              final destination = data['destination'] as GeoPoint?;
+                              final destination =
+                                  data['destination'] as GeoPoint?;
 
                               return Card(
                                 margin: const EdgeInsets.all(10),
@@ -267,7 +289,8 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                                   child: Padding(
                                     padding: const EdgeInsets.all(12),
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
                                           mainAxisAlignment:
@@ -280,8 +303,10 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                                                 fontSize: 16,
                                               ),
                                             ),
-                                            const Icon(Icons.chevron_right,
-                                                color: Colors.black45),
+                                            const Icon(
+                                              Icons.chevron_right,
+                                              color: Colors.black45,
+                                            ),
                                           ],
                                         ),
                                         const SizedBox(height: 8),
@@ -289,22 +314,26 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                                         if (pickup != null)
                                           FutureBuilder<String>(
                                             future: getAddress(
-                                                pickup.latitude, pickup.longitude),
+                                              pickup.latitude,
+                                              pickup.longitude,
+                                            ),
                                             builder: (context, snap) {
                                               final address =
                                                   snap.data ?? 'Adres laden...';
                                               return Row(
                                                 children: [
                                                   const Icon(
-                                                      Icons.person_pin_circle,
-                                                      color: Colors.blue,
-                                                      size: 18),
+                                                    Icons.person_pin_circle,
+                                                    color: Colors.blue,
+                                                    size: 18,
+                                                  ),
                                                   const SizedBox(width: 6),
                                                   Expanded(
                                                     child: Text(
                                                       address,
                                                       style: const TextStyle(
-                                                          fontSize: 13),
+                                                        fontSize: 13,
+                                                      ),
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                     ),
@@ -318,22 +347,27 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
 
                                         if (destination != null)
                                           FutureBuilder<String>(
-                                            future: getAddress(destination.latitude,
-                                                destination.longitude),
+                                            future: getAddress(
+                                              destination.latitude,
+                                              destination.longitude,
+                                            ),
                                             builder: (context, snap) {
                                               final address =
                                                   snap.data ?? 'Adres laden...';
                                               return Row(
                                                 children: [
-                                                  const Icon(Icons.location_on,
-                                                      color: Colors.red,
-                                                      size: 18),
+                                                  const Icon(
+                                                    Icons.location_on,
+                                                    color: Colors.red,
+                                                    size: 18,
+                                                  ),
                                                   const SizedBox(width: 6),
                                                   Expanded(
                                                     child: Text(
                                                       address,
                                                       style: const TextStyle(
-                                                          fontSize: 13),
+                                                        fontSize: 13,
+                                                      ),
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                     ),
