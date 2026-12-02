@@ -7,6 +7,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'driver_ride_control.dart';
 import '../../services/zizzr_api_service.dart';
+import '../../core/theme/zizzr_theme.dart';
+import '../../core/widgets/zizzr_wordmark.dart';
 
 class RideDetailScreen extends StatefulWidget {
   final String rideId;
@@ -27,6 +29,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
   final Map<String, String> _addressCache = {};
 
   bool isAccepting = false;
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _rideStream;
 
   LatLng? driverLocation;
   List<LatLng> driverToPickupRoute = [];
@@ -36,6 +39,10 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _rideStream = FirebaseFirestore.instance
+        .collection('rides')
+        .doc(widget.rideId)
+        .snapshots();
     _loadDriverLocation();
   }
 
@@ -84,7 +91,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         '?overview=full&geometries=geojson',
       );
 
-      final response = await http.get(url);
+      final response = await http.get(url).timeout(const Duration(seconds: 10));
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         final coords =
@@ -104,9 +111,14 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
         });
 
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || isAccepting) return;
           final bounds = LatLngBounds.fromPoints([driver, pickup]);
           mapController.fitCamera(
-            CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(50)),
+            CameraFit.bounds(
+              bounds: bounds,
+              padding: const EdgeInsets.all(50),
+              maxZoom: 17,
+            ),
           );
         });
       }
@@ -205,306 +217,483 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
     }
   }
 
+  Widget _distanceCard({
+    required String label,
+    required String value,
+    required IconData icon,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: ZizzrColors.background,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ZizzrColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: ZizzrColors.success, size: 22),
+          const SizedBox(height: 10),
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 5),
+          Text(value, style: Theme.of(context).textTheme.titleMedium),
+        ],
+      ),
+    );
+  }
+
+  Widget _addressRow({
+    required String label,
+    required LatLng? location,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: color, size: 22),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 5),
+              if (location == null)
+                const Text('Adres onbekend')
+              else
+                FutureBuilder<String>(
+                  future: getAddress(location.latitude, location.longitude),
+                  builder: (context, snapshot) {
+                    return Text(
+                      snapshot.data ?? 'Adres laden...',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    );
+                  },
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _unavailableRide() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Container(
+              width: 88,
+              height: 88,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: ZizzrColors.warning.withValues(alpha: 0.10),
+              ),
+              child: const Icon(
+                Icons.info_outline_rounded,
+                size: 46,
+                color: ZizzrColors.warning,
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              'Rit niet meer beschikbaar',
+              style: Theme.of(context).textTheme.titleLarge,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'De rit is mogelijk door een andere chauffeur '
+              'geaccepteerd of door de passagier geannuleerd.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Terug naar dashboard'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
-      appBar: AppBar(title: const Text("Rit details")),
-      body: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('rides')
-            .doc(widget.rideId)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          if (!snapshot.data!.exists) {
-            return const Center(child: Text("Rit bestaat niet meer"));
-          }
-
-          final data = snapshot.data!.data() as Map<String, dynamic>;
-          final status = data['status'] as String? ?? '';
-
-          // Een andere chauffeur was sneller, of de passagier annuleerde
-          // terwijl deze chauffeur naar het scherm keek.
-          if (status != 'searching') {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        title: const ZizzrWordmark(),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(
+              child: Text('Ritaanvraag', style: theme.textTheme.bodySmall),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: StreamBuilder<DocumentSnapshot>(
+          stream: _rideStream,
+          builder: (context, snapshot) {
+            if (isAccepting) {
+              return const Center(
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.info_outline,
-                      size: 60,
-                      color: Colors.orange,
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      "Deze rit is niet meer beschikbaar",
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 20),
-                    ElevatedButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text("Terug"),
-                    ),
+                    CircularProgressIndicator(),
+                    SizedBox(height: 16),
+                    Text('Rit wordt geaccepteerd...'),
                   ],
                 ),
-              ),
-            );
-          }
+              );
+            }
 
-          final pickup = data['pickup'] as GeoPoint?;
-          final destination = data['destination'] as GeoPoint?;
-          final distanceKm = (data['distanceKm'] as num?)?.toDouble();
-          final price = (data['price'] as num?)?.toDouble();
-
-          final pickupLatLng = pickup != null
-              ? LatLng(pickup.latitude, pickup.longitude)
-              : null;
-          final destLatLng = destination != null
-              ? LatLng(destination.latitude, destination.longitude)
-              : null;
-
-          // Enige route die opgehaald/getoond wordt: chauffeur -> ophaalpunt.
-          if (driverLocation != null && pickupLatLng != null) {
-            fetchDriverToPickupRoute(driverLocation!, pickupLatLng);
-          }
-
-          return Column(
-            children: [
-              SizedBox(
-                height: 260,
-                child: pickupLatLng == null
-                    ? const Center(child: Text("Locatie onbekend"))
-                    : FlutterMap(
-                        mapController: mapController,
-                        options: MapOptions(
-                          initialCenter: pickupLatLng,
-                          initialZoom: 13,
-                        ),
-                        children: [
-                          TileLayer(
-                            urlTemplate:
-                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                            userAgentPackageName: 'com.zizzr.app',
-                          ),
-                          if (driverToPickupRoute.isNotEmpty)
-                            PolylineLayer(
-                              polylines: [
-                                Polyline(
-                                  points: driverToPickupRoute,
-                                  strokeWidth: 4,
-                                  color: Colors.black,
-                                ),
-                              ],
-                            ),
-                          MarkerLayer(
-                            markers: [
-                              if (driverLocation != null)
-                                Marker(
-                                  point: driverLocation!,
-                                  width: 50,
-                                  height: 50,
-                                  child: const Icon(
-                                    Icons.local_taxi,
-                                    color: Colors.black,
-                                    size: 32,
-                                  ),
-                                ),
-                              Marker(
-                                point: pickupLatLng,
-                                width: 60,
-                                height: 60,
-                                child: const Icon(
-                                  Icons.person_pin_circle,
-                                  color: Colors.blue,
-                                  size: 40,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
+            if (snapshot.hasError) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (driverToPickupKm != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.local_taxi,
-                                size: 16,
-                                color: Colors.black87,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                "${driverToPickupKm!.toStringAsFixed(2)} km tot ophaalpunt",
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.black87,
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      else if (driverLocation == null)
-                        const Padding(
-                          padding: EdgeInsets.only(bottom: 6),
-                          child: Text(
-                            "Jouw locatie wordt bepaald...",
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Colors.black45,
-                            ),
-                          ),
-                        ),
-                      if (distanceKm != null)
-                        Text(
-                          "Rit: ${distanceKm.toStringAsFixed(2)} km",
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        size: 48,
+                        color: ZizzrColors.warning,
+                      ),
                       const SizedBox(height: 16),
-
                       const Text(
-                        "Ophalen bij",
-                        style: TextStyle(color: Colors.black54, fontSize: 13),
+                        'De ritgegevens kunnen momenteel '
+                        'niet worden opgehaald.',
+                        textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: 4),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.person_pin_circle,
-                            color: Colors.blue,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: pickupLatLng == null
-                                ? const Text("Onbekend")
-                                : FutureBuilder<String>(
-                                    future: getAddress(
-                                      pickupLatLng.latitude,
-                                      pickupLatLng.longitude,
-                                    ),
-                                    builder: (context, snap) => Text(
-                                      snap.data ?? 'Adres laden...',
-                                      style: const TextStyle(fontSize: 15),
-                                    ),
-                                  ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      const Text(
-                        "Bestemming",
-                        style: TextStyle(color: Colors.black54, fontSize: 13),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(
-                            Icons.location_on,
-                            color: Colors.red,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: destLatLng == null
-                                ? const Text("Onbekend")
-                                : FutureBuilder<String>(
-                                    future: getAddress(
-                                      destLatLng.latitude,
-                                      destLatLng.longitude,
-                                    ),
-                                    builder: (context, snap) => Text(
-                                      snap.data ?? 'Adres laden...',
-                                      style: const TextStyle(fontSize: 15),
-                                    ),
-                                  ),
-                          ),
-                        ],
-                      ),
-
                       const SizedBox(height: 20),
-
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: Colors.green.shade50,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.green),
-                        ),
-                        child: Column(
-                          children: [
-                            const Text(
-                              "Geschatte prijs (excl. wachttijd)",
-                              style: TextStyle(color: Colors.black54),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              price != null
-                                  ? "srd ${price.toStringAsFixed(2)}"
-                                  : "-",
-                              style: const TextStyle(
-                                fontSize: 26,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.green,
-                              ),
-                            ),
-                          ],
-                        ),
+                      ElevatedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Terug naar dashboard'),
                       ),
                     ],
                   ),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 55,
-                  child: ElevatedButton(
-                    onPressed: isAccepting
-                        ? null
-                        : () => acceptRide(context, widget.rideId),
-                    child: isAccepting
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text("Pak Rit", style: TextStyle(fontSize: 18)),
+              );
+            }
+
+            if (!snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+
+            if (!snapshot.data!.exists) {
+              return _unavailableRide();
+            }
+
+            final data = snapshot.data!.data() as Map<String, dynamic>;
+
+            final status = data['status'] as String? ?? '';
+
+            if (status != 'searching') {
+              return _unavailableRide();
+            }
+
+            final pickup = data['pickup'] as GeoPoint?;
+            final destination = data['destination'] as GeoPoint?;
+
+            final distanceKm = (data['distanceKm'] as num?)?.toDouble();
+
+            final price = (data['price'] as num?)?.toDouble();
+
+            final pickupLatLng = pickup == null
+                ? null
+                : LatLng(pickup.latitude, pickup.longitude);
+
+            final destLatLng = destination == null
+                ? null
+                : LatLng(destination.latitude, destination.longitude);
+
+            if (driverLocation != null && pickupLatLng != null) {
+              fetchDriverToPickupRoute(driverLocation!, pickupLatLng);
+            }
+
+            return Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: 280,
+                          child: pickupLatLng == null
+                              ? const Center(
+                                  child: Text('Ophaallocatie onbekend'),
+                                )
+                              : FlutterMap(
+                                  mapController: mapController,
+                                  options: MapOptions(
+                                    initialCenter: pickupLatLng,
+                                    initialZoom: 14,
+                                    minZoom: 3,
+                                    maxZoom: 19,
+                                  ),
+                                  children: [
+                                    TileLayer(
+                                      urlTemplate:
+                                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                      userAgentPackageName: 'com.zizzr.app',
+                                      maxNativeZoom: 19,
+                                      errorTileCallback:
+                                          (tile, error, stackTrace) {
+                                            debugPrint(
+                                              'ZIZZR TILE ERROR: $error',
+                                            );
+                                          },
+                                    ),
+
+                                    if (driverToPickupRoute.isNotEmpty)
+                                      PolylineLayer(
+                                        polylines: [
+                                          Polyline(
+                                            points: driverToPickupRoute,
+                                            strokeWidth: 5,
+                                            color: ZizzrColors.primary,
+                                          ),
+                                        ],
+                                      ),
+
+                                    MarkerLayer(
+                                      markers: [
+                                        if (driverLocation != null)
+                                          Marker(
+                                            point: driverLocation!,
+                                            width: 44,
+                                            height: 44,
+                                            child: Container(
+                                              decoration: const BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                color: ZizzrColors.primary,
+                                              ),
+                                              child: const Icon(
+                                                Icons.local_taxi_rounded,
+                                                color: Colors.white,
+                                                size: 25,
+                                              ),
+                                            ),
+                                          ),
+
+                                        Marker(
+                                          point: pickupLatLng,
+                                          width: 44,
+                                          height: 44,
+                                          child: Container(
+                                            decoration: const BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: ZizzrColors.success,
+                                            ),
+                                            child: const Icon(
+                                              Icons.person_pin_circle,
+                                              color: Colors.white,
+                                              size: 28,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+
+                                    RichAttributionWidget(
+                                      attributions: [
+                                        TextSourceAttribution(
+                                          'OpenStreetMap contributors',
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                        ),
+
+                        Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 52,
+                                    height: 52,
+                                    decoration: BoxDecoration(
+                                      color: ZizzrColors.success.withValues(
+                                        alpha: 0.10,
+                                      ),
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                    child: const Icon(
+                                      Icons.local_taxi_rounded,
+                                      color: ZizzrColors.primary,
+                                      size: 28,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Zizzr Standard',
+                                          style: theme.textTheme.titleLarge,
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Nieuwe ritaanvraag',
+                                          style: theme.textTheme.bodySmall,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 20),
+
+                              Container(
+                                padding: const EdgeInsets.all(20),
+                                decoration: BoxDecoration(
+                                  color: ZizzrColors.primary,
+                                  borderRadius: BorderRadius.circular(22),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Geschatte ritprijs',
+                                      style: TextStyle(color: Colors.white70),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      price == null
+                                          ? 'Onbekend'
+                                          : 'SRD ${price.toStringAsFixed(2)}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 30,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    const Text(
+                                      'Exclusief eventuele wachttijd',
+                                      style: TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+
+                              const SizedBox(height: 16),
+
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: _distanceCard(
+                                      label: 'Tot passagier',
+                                      value: driverToPickupKm != null
+                                          ? '${driverToPickupKm!.toStringAsFixed(2)} km'
+                                          : 'Onbekend',
+                                      icon: Icons.navigation_outlined,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: _distanceCard(
+                                      label: 'Ritafstand',
+                                      value: distanceKm == null
+                                          ? 'Onbekend'
+                                          : '${distanceKm.toStringAsFixed(2)} km',
+                                      icon: Icons.route_rounded,
+                                    ),
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 24),
+
+                              Text(
+                                'Ritgegevens',
+                                style: theme.textTheme.titleLarge,
+                              ),
+
+                              const SizedBox(height: 16),
+
+                              _addressRow(
+                                label: 'Ophalen bij',
+                                location: pickupLatLng,
+                                icon: Icons.person_pin_circle,
+                                color: ZizzrColors.success,
+                              ),
+
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 14),
+                                child: Divider(),
+                              ),
+
+                              _addressRow(
+                                label: 'Bestemming',
+                                location: destLatLng,
+                                icon: Icons.location_on_rounded,
+                                color: ZizzrColors.primary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
-          );
-        },
+
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(top: BorderSide(color: ZizzrColors.border)),
+                  ),
+                  child: SizedBox(
+                    height: 54,
+                    child: ElevatedButton.icon(
+                      onPressed:
+                          isAccepting ||
+                              pickupLatLng == null ||
+                              destLatLng == null
+                          ? null
+                          : () => acceptRide(context, widget.rideId),
+                      icon: const Icon(Icons.check_circle_outline_rounded),
+                      label: const Text('Rit accepteren'),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }

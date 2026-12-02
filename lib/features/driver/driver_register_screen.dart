@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/zizzr_account_page.dart';
 import '../../services/auth_service.dart';
 
 class DriverRegisterScreen extends StatefulWidget {
@@ -20,23 +21,30 @@ class _DriverRegisterScreenState extends State<DriverRegisterScreen> {
   final plateNumber = TextEditingController();
 
   bool loading = false;
+  final _form = GlobalKey<FormState>();
 
   Future<void> register() async {
+    if (loading || !(_form.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
     setState(() => loading = true);
 
-    final result = await auth.registerDriver(
-      name: name.text.trim(),
-      email: email.text.trim(),
-      password: password.text.trim(),
-      phone: phone.text.trim(),
-      vehicle: vehicle.text.trim(),
-      licenseNumber: licenseNumber.text.trim(),
-      plateNumber: plateNumber.text.trim(),
-    );
-
-    setState(() => loading = false);
+    String? result;
+    try {
+      result = await auth.registerDriver(
+        name: name.text.trim(),
+        email: email.text.trim(),
+        password: password.text.trim(),
+        phone: phone.text.trim(),
+        vehicle: vehicle.text.trim(),
+        licenseNumber: licenseNumber.text.trim(),
+        plateNumber: plateNumber.text.trim(),
+      );
+    } catch (_) {
+      result = 'Er ging iets mis. Probeer opnieuw.';
+    }
 
     if (!mounted) return;
+    setState(() => loading = false);
 
     if (result == null) {
       Navigator.pop(context);
@@ -47,45 +55,62 @@ class _DriverRegisterScreenState extends State<DriverRegisterScreen> {
     }
   }
 
-  Widget input(String label, TextEditingController c, {bool hide = false}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: c,
-        obscureText: hide,
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-        ),
-      ),
-    );
+  @override
+  void dispose() {
+    name.dispose();
+    email.dispose();
+    password.dispose();
+    phone.dispose();
+    vehicle.dispose();
+    licenseNumber.dispose();
+    plateNumber.dispose();
+    super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text("Driver Register")),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+  Widget build(BuildContext context) => ZizzrAccountPage(
+    heading: 'Word Zizzr-chauffeur',
+    subtitle: 'Je gegevens worden eerst beoordeeld.',
+    children: [
+      Form(
+        key: _form,
         child: Column(
           children: [
-            input("Naam", name),
-            input("Email", email),
-            input("Password", password, hide: true),
-            input("Telefoonnummer", phone),
-            input("Voertuig", vehicle),
-            input("Rijbewijsnummer", licenseNumber),
-            input("Kenteken", plateNumber),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: loading ? null : register,
-              child: loading
-                  ? const CircularProgressIndicator()
-                  : const Text("Registreren"),
+            ZizzrField(
+              label: 'Naam',
+              controller: name,
+              keyboard: TextInputType.text,
             ),
+            ZizzrField(
+              label: 'E-mailadres',
+              controller: email,
+              keyboard: TextInputType.emailAddress,
+            ),
+            ZizzrField(label: 'Wachtwoord', controller: password, secret: true),
+            ZizzrField(
+              label: 'Telefoonnummer',
+              controller: phone,
+              keyboard: TextInputType.phone,
+            ),
+            ZizzrField(
+              label: 'Voertuig',
+              controller: vehicle,
+              keyboard: TextInputType.text,
+            ),
+            ZizzrField(
+              label: 'Rijbewijsnummer',
+              controller: licenseNumber,
+              keyboard: TextInputType.text,
+            ),
+            ZizzrField(
+              label: 'Kenteken',
+              controller: plateNumber,
+              keyboard: TextInputType.text,
+            ),
+            zButton('Registreren', loading, register),
           ],
         ),
       ),
-    );
-  }
+    ],
+  );
 }

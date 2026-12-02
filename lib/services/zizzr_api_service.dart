@@ -72,7 +72,7 @@ class ZizzrApiService {
       throw ZizzrApiException(401, 'Je bent niet ingelogd.');
     }
 
-    final token = await user.getIdToken(true);
+    final token = await user.getIdToken();
 
     final response = await http
         .get(

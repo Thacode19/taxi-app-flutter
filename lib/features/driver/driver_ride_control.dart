@@ -26,6 +26,16 @@ class DriverRideControlScreen extends StatefulWidget {
 }
 
 class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
+  static const _ink = Color(0xFF101820);
+  static const _green = Color(0xFF15803D);
+  static const _surface = Color(0xFFF3F5F8);
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _rideStream =
+      FirebaseFirestore.instance
+          .collection('rides')
+          .doc(widget.rideId)
+          .snapshots();
+  bool get _busy =>
+      isUpdating || isCancelling || isTogglingWait || isCompletingRide;
   StreamSubscription<Position>? liveGps;
   Timer? _tickTimer;
   bool isUpdating = false;
@@ -578,45 +588,12 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
   void dispose() {
     liveGps?.cancel();
     _tickTimer?.cancel();
+    mapController.dispose();
     super.dispose();
   }
 
-  Widget _actionButton(String text, String status, Color color) {
-    return SizedBox(
-      width: double.infinity,
-      height: 55,
-      child: ElevatedButton(
-        style: ElevatedButton.styleFrom(backgroundColor: color),
-        onPressed: isUpdating ? null : () => setStatus(status),
-        child: isUpdating
-            ? const CircularProgressIndicator(color: Colors.white)
-            : Text(
-                text,
-                style: const TextStyle(fontSize: 18, color: Colors.white),
-              ),
-      ),
-    );
-  }
-
-  String _statusLabel(String status) {
-    switch (status) {
-      case 'accepted':
-        return 'Geaccepteerd';
-      case 'arrived':
-        return 'Gearriveerd';
-      case 'started':
-        return 'Onderweg';
-      case 'completed':
-        return 'Voltooid';
-      case 'cancelled':
-        return 'Geannuleerd';
-      default:
-        return status;
-    }
-  }
-
   String _formatDuration(Duration d) {
-    final minutes = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final minutes = d.inMinutes.toString().padLeft(2, '0');
     final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return "$minutes:$seconds";
   }
@@ -627,24 +604,43 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
       canPop: false,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text("Rit Beheren"),
+          title: const Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: 'zizz',
+                  style: TextStyle(color: _ink, fontWeight: FontWeight.w900),
+                ),
+                TextSpan(
+                  text: 'r',
+                  style: TextStyle(color: _green, fontWeight: FontWeight.w900),
+                ),
+              ],
+            ),
+          ),
+          actions: const [
+            Padding(padding: EdgeInsets.only(right: 16), child: Text('Driver')),
+          ],
           automaticallyImplyLeading: false,
         ),
-        body: StreamBuilder<DocumentSnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('rides')
-              .doc(widget.rideId)
-              .snapshots(),
+        backgroundColor: _surface,
+        body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: _rideStream,
           builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              //return const Center(child: CircularProgressIndicator());
+            if (snapshot.hasError) {
+              return const Center(
+                child: Text('Ritgegevens konden niet worden geladen.'),
+              );
             }
-
+            if (!snapshot.hasData &&
+                snapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
             if (!snapshot.hasData || !snapshot.data!.exists) {
               return const Center(child: Text("Rit niet gevonden"));
             }
 
-            final data = snapshot.data!.data() as Map<String, dynamic>? ?? {};
+            final data = snapshot.data!.data() ?? <String, dynamic>{};
             final status = data['status'] as String? ?? 'unknown';
             // Houd de GPS-status gelijk aan de ritstatus in Firestore.
             _rideStatusForGps = status;
@@ -696,7 +692,9 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
             if (_isWaiting && currentWaitStartedAt != null) {
               liveWaitSeconds += DateTime.now()
                   .difference(currentWaitStartedAt.toDate())
-                  .inSeconds;
+                  .inSeconds
+                  .clamp(0, 2147483647)
+                  .toDouble();
             }
             final liveWaitCost = FareCalculator.calculateWaitCost(
               Duration(seconds: liveWaitSeconds.round()),
@@ -742,429 +740,335 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
               }
             }
 
-            Widget? actionBtn;
-            if (status == 'accepted') {
-              actionBtn = _actionButton(
-                "Ik ben gearriveerd",
-                "arrived",
-                Colors.blue,
-              );
-            } else if (status == 'arrived') {
-              actionBtn = _actionButton("Start Rit", "started", Colors.green);
-            } else if (status == 'started' && !_isWaiting) {
-              actionBtn = SizedBox(
-                width: double.infinity,
-                height: 55,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.green,
-                  ),
-                  onPressed: (isCompletingRide || isUpdating || isTogglingWait)
-                      ? null
-                      : completeRide,
-                  child: isCompletingRide
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : const Text(
-                          'Rit afronden',
-                          style: TextStyle(fontSize: 18, color: Colors.white),
-                        ),
-                ),
-              );
-            }
-
-            return Column(
-              children: [
-                if (!isFinished)
-                  SizedBox(
-                    height: 240,
-                    child: FlutterMap(
-                      mapController: mapController,
-                      options: MapOptions(
-                        initialCenter:
-                            myPosition ??
-                            pickupPos ??
-                            destinationPos ??
-                            const LatLng(5.852, -55.203), // Paramaribo fallback
-                        initialZoom: 14,
-                      ),
-                      children: [
-                        TileLayer(
-                          urlTemplate:
-                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: 'com.zizzr.app',
-                        ),
-                        if (routePoints.isNotEmpty)
-                          PolylineLayer(
-                            polylines: [
-                              Polyline(
-                                points: routePoints,
-                                strokeWidth: 4,
-                                color: status == 'started'
-                                    ? Colors.green
-                                    : Colors.blue,
-                              ),
-                            ],
-                          ),
-                        MarkerLayer(
-                          markers: [
-                            if (myPosition != null)
-                              Marker(
-                                point: myPosition!,
-                                width: 50,
-                                height: 50,
-                                child: const Icon(
-                                  Icons.local_taxi,
-                                  color: Colors.black,
-                                  size: 34,
+            final heading = switch (status) {
+              'accepted' => 'Onderweg naar passagier',
+              'arrived' => 'Wachten op passagier',
+              'started' => _isWaiting ? 'Tussenstop' : 'Rit in uitvoering',
+              'completed' => 'Rit succesvol afgerond',
+              'cancelled' => 'Rit geannuleerd',
+              _ => 'Onbekende ritstatus',
+            };
+            return SafeArea(
+              top: false,
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        children: [
+                          if (!isFinished)
+                            SizedBox(
+                              height: 260,
+                              child: FlutterMap(
+                                mapController: mapController,
+                                options: MapOptions(
+                                  initialCenter:
+                                      myPosition ??
+                                      pickupPos ??
+                                      destinationPos ??
+                                      const LatLng(
+                                        5.852,
+                                        -55.203,
+                                      ), // Paramaribo fallback
+                                  initialZoom: 14,
+                                  minZoom: 3,
+                                  maxZoom: 19,
                                 ),
-                              ),
-                            // Ophaalpunt: tonen zolang je er nog niet
-                            // voorbij bent (accepted/arrived).
-                            if (pickupPos != null &&
-                                (status == 'accepted' || status == 'arrived'))
-                              Marker(
-                                point: pickupPos,
-                                width: 55,
-                                height: 55,
-                                child: const Icon(
-                                  Icons.person_pin_circle,
-                                  color: Colors.blue,
-                                  size: 38,
-                                ),
-                              ),
-                            // Bestemming: relevant vanaf 'arrived' (voorbeeld
-                            // van de rit) en tijdens 'started' (live).
-                            if (destinationPos != null &&
-                                (status == 'arrived' || status == 'started'))
-                              Marker(
-                                point: destinationPos,
-                                width: 55,
-                                height: 55,
-                                child: const Icon(
-                                  Icons.location_on,
-                                  color: Colors.red,
-                                  size: 38,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (isFinished) ...[
-                          const Icon(Icons.local_taxi, size: 90),
-                          const SizedBox(height: 20),
-                        ],
-
-                        Text(
-                          "Status: ${_statusLabel(status)}",
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-
-                        if (status == 'unknown')
-                          const Padding(
-                            padding: EdgeInsets.only(top: 10),
-                            child: Text(
-                              "Onbekende ritstatus. Neem contact op met support.",
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.orange),
-                            ),
-                          ),
-
-                        // Live stopwatch, zichtbaar tijdens elke wachtperiode
-                        // (aankomst-wacht óf een tussenstop tijdens de rit).
-                        if (_isWaiting && status == 'started') ...[
-                          const SizedBox(height: 20),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: Colors.orange.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.orange),
-                            ),
-                            child: Column(
-                              children: [
-                                const Text(
-                                  "Wachttijd",
-                                  style: TextStyle(color: Colors.black54),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _formatDuration(
-                                    Duration(seconds: liveWaitSeconds.round()),
+                                children: [
+                                  TileLayer(
+                                    urlTemplate:
+                                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                    userAgentPackageName: 'com.zizzr.app',
+                                    maxNativeZoom: 19,
                                   ),
-                                  style: const TextStyle(
-                                    fontSize: 32,
-                                    fontWeight: FontWeight.bold,
-                                    fontFeatures: [
-                                      FontFeature.tabularFigures(),
+                                  if (routePoints.isNotEmpty)
+                                    PolylineLayer(
+                                      polylines: [
+                                        Polyline(
+                                          points: routePoints,
+                                          strokeWidth: 4,
+                                          color: status == 'started'
+                                              ? Colors.green
+                                              : Colors.blue,
+                                        ),
+                                      ],
+                                    ),
+                                  MarkerLayer(
+                                    markers: [
+                                      if (myPosition != null)
+                                        Marker(
+                                          point: myPosition!,
+                                          width: 50,
+                                          height: 50,
+                                          child: const Icon(
+                                            Icons.local_taxi,
+                                            color: Colors.black,
+                                            size: 34,
+                                          ),
+                                        ),
+                                      // Ophaalpunt: tonen zolang je er nog niet
+                                      // voorbij bent (accepted/arrived).
+                                      if (pickupPos != null &&
+                                          (status == 'accepted' ||
+                                              status == 'arrived'))
+                                        Marker(
+                                          point: pickupPos,
+                                          width: 55,
+                                          height: 55,
+                                          child: const Icon(
+                                            Icons.person_pin_circle,
+                                            color: Colors.blue,
+                                            size: 38,
+                                          ),
+                                        ),
+                                      // Bestemming: relevant vanaf 'arrived' (voorbeeld
+                                      // van de rit) en tijdens 'started' (live).
+                                      if (destinationPos != null &&
+                                          (status == 'arrived' ||
+                                              status == 'started'))
+                                        Marker(
+                                          point: destinationPos,
+                                          width: 55,
+                                          height: 55,
+                                          child: const Icon(
+                                            Icons.location_on,
+                                            color: Colors.red,
+                                            size: 38,
+                                          ),
+                                        ),
                                     ],
                                   ),
-                                ),
-                                Text(
-                                  liveWaitCost > 0
-                                      ? "Wachtgeld: srd ${liveWaitCost.toStringAsFixed(2)}"
-                                      : "Nog binnen gratis ${FareCalculator.freeWaitMinutes} min",
-                                  style: TextStyle(
-                                    color: liveWaitCost > 0
-                                        ? Colors.orange.shade800
-                                        : Colors.black54,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-
-                        // Live kilometerteller, zichtbaar zodra de rit gestart is
-                        if (status == 'started') ...[
-                          const SizedBox(height: 20),
-                          Container(
-                            width: double.infinity,
+                          Padding(
                             padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: _isWaiting
-                                  ? Colors.grey.shade200
-                                  : Colors.green.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: _isWaiting ? Colors.grey : Colors.green,
-                              ),
-                            ),
                             child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                if (isFinished)
+                                  Icon(
+                                    status == 'completed'
+                                        ? Icons.check_circle_outline
+                                        : Icons.cancel_outlined,
+                                    size: 72,
+                                    color: status == 'completed'
+                                        ? _green
+                                        : Colors.red,
+                                  ),
                                 Text(
-                                  _isWaiting
-                                      ? "Live meter (gepauzeerd)"
-                                      : "Live meter",
-                                  style: const TextStyle(color: Colors.black54),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  "${liveDistanceKm.toStringAsFixed(2)} km",
+                                  heading,
                                   style: const TextStyle(
-                                    fontSize: 30,
+                                    fontSize: 23,
                                     fontWeight: FontWeight.bold,
+                                    color: _ink,
                                   ),
                                 ),
-                                Text(
-                                  "srd ${liveFare.toStringAsFixed(2)}",
-                                  style: TextStyle(
-                                    fontSize: 20,
-                                    color: _isWaiting
-                                        ? Colors.black45
-                                        : Colors.green,
-                                    fontWeight: FontWeight.bold,
+                                const SizedBox(height: 8),
+                                Text(switch (status) {
+                                  'accepted' => 'Rijd naar het ophaalpunt.',
+                                  'arrived' =>
+                                    'Start de rit zodra de passagier instapt.',
+                                  'started' =>
+                                    _isWaiting
+                                        ? 'De kilometerteller is gepauzeerd.'
+                                        : 'Rijd veilig naar de bestemming.',
+                                  'completed' =>
+                                    'De ritprijs is definitief berekend.',
+                                  'cancelled' => 'Deze rit is beëindigd.',
+                                  _ => 'Neem contact op met support.',
+                                }),
+                                const SizedBox(height: 16),
+                                if (status == 'accepted')
+                                  _metric(
+                                    'Geschatte ritprijs',
+                                    'SRD ${((data['price'] as num?) ?? 0).toStringAsFixed(2)}',
+                                    'Exclusief eventuele wachttijd',
                                   ),
-                                ),
+                                if (_isWaiting && !isFinished) ...[
+                                  _metric(
+                                    'Wachttijd',
+                                    _formatDuration(
+                                      Duration(
+                                        seconds: liveWaitSeconds.round(),
+                                      ),
+                                    ),
+                                    '${liveWaitCost > 0 ? 'Betaalde wachttijd' : 'Gratis wachttijd'} · SRD ${liveWaitCost.toStringAsFixed(2)}',
+                                    accent: const Color(0xFFB45309),
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
+                                if (status == 'started')
+                                  _metric(
+                                    _isWaiting
+                                        ? 'Live ritprijs · gepauzeerd'
+                                        : 'Live ritprijs',
+                                    'SRD ${liveFare.toStringAsFixed(2)}',
+                                    '${liveDistanceKm.toStringAsFixed(2)} km gereden',
+                                  ),
+                                if (status == 'completed' &&
+                                    finalPrice != null) ...[
+                                  _metric(
+                                    'Totale ritprijs',
+                                    'SRD ${finalPrice.toStringAsFixed(2)}',
+                                    '${liveDistanceKm.toStringAsFixed(2)} km gereden',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    'Ritprijs: SRD ${(finalPrice - storedWaitCost).toStringAsFixed(2)}',
+                                  ),
+                                  Text(
+                                    'Wachtgeld: SRD ${storedWaitCost.toStringAsFixed(2)}',
+                                  ),
+                                ],
+                                if (status == 'arrived' && _isWaiting) ...[
+                                  const SizedBox(height: 12),
+                                  if (canMarkNoShow)
+                                    OutlinedButton.icon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => cancelRide(noShow: true),
+                                      icon: const Icon(
+                                        Icons.person_off_outlined,
+                                      ),
+                                      label: const Text(
+                                        'Passagier niet verschenen',
+                                      ),
+                                    )
+                                  else
+                                    const Text(
+                                      'No-show beschikbaar na 10 minuten wachten.',
+                                    ),
+                                ],
                               ],
                             ),
                           ),
                         ],
-
-                        if (isFinished && finalPrice != null) ...[
-                          const SizedBox(height: 16),
-                          Text(
-                            "Totaal: srd ${finalPrice.toStringAsFixed(2)}",
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                            ),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    color: Colors.white,
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (status == 'accepted')
+                          _primary(
+                            'Ik ben gearriveerd',
+                            Icons.location_on_outlined,
+                            () => setStatus('arrived'),
                           ),
-                          if (storedWaitCost > 0)
-                            Text(
-                              "(waarvan srd ${storedWaitCost.toStringAsFixed(2)} wachtgeld)",
-                              style: const TextStyle(color: Colors.black54),
-                            ),
-                        ],
-
-                        const SizedBox(height: 30),
-                        if (status == 'arrived' && _isWaiting) ...[
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: Colors.orange.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.orange.shade200),
-                            ),
-                            child: Column(
-                              children: [
-                                const Icon(
-                                  Icons.timer_outlined,
-                                  color: Colors.orange,
-                                  size: 32,
-                                ),
-                                const SizedBox(height: 8),
-                                const Text(
-                                  'Wachten op passagier',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  '${(liveWaitSeconds ~/ 60).toString().padLeft(2, '0')}:'
-                                  '${(liveWaitSeconds.toInt() % 60).toString().padLeft(2, '0')}',
-                                  style: const TextStyle(
-                                    fontSize: 36,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  liveWaitSeconds < 120
-                                      ? 'Gratis wachttijd'
-                                      : 'Betaalde wachttijd',
-                                  style: TextStyle(
-                                    color: liveWaitSeconds < 120
-                                        ? Colors.green.shade700
-                                        : Colors.orange.shade800,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  'Wachtgeld: SRD ${liveWaitCost.toStringAsFixed(2)}',
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ],
-                            ),
+                        if (status == 'arrived')
+                          _primary(
+                            'Start rit',
+                            Icons.play_arrow,
+                            () => setStatus('started'),
                           ),
-                          const SizedBox(height: 16),
-                        ],
-                        ?actionBtn,
-
-                        // Wachten/hervatten-knop — alleen tijdens een lopende rit
+                        if (status == 'started' && !_isWaiting)
+                          _primary(
+                            'Rit afronden',
+                            Icons.check_circle_outline,
+                            completeRide,
+                          ),
                         if (status == 'started') ...[
-                          const SizedBox(height: 12),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 50,
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.orange.shade800,
-                                side: BorderSide(color: Colors.orange.shade800),
-                              ),
-                              onPressed: isTogglingWait
-                                  ? null
-                                  : toggleMidRideWait,
-                              icon: Icon(
-                                _isWaiting ? Icons.play_arrow : Icons.pause,
-                              ),
-                              label: Text(
-                                _isWaiting
-                                    ? "Doorgaan (tussenstop klaar)"
-                                    : "Wachten (tussenstop passagier)",
-                              ),
-                            ),
-                          ),
-                        ],
-
-                        if (isFinished) ...[
-                          const SizedBox(height: 20),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 55,
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.indigo,
-                              ),
-                              onPressed: _goToDashboard,
-                              icon: const Icon(
-                                Icons.dashboard,
-                                color: Colors.white,
-                              ),
-                              label: const Text(
-                                "Terug naar Dashboard",
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (status == 'arrived' && _isWaiting) ...[
-                          const SizedBox(height: 16),
-
-                          if (!canMarkNoShow)
-                            const Text(
-                              'No-show beschikbaar na 10 minuten wachten.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.black54),
-                            ),
-
-                          if (canMarkNoShow)
-                            SizedBox(
-                              width: double.infinity,
-                              height: 55,
-                              child: OutlinedButton.icon(
-                                onPressed: isCancelling || isUpdating
-                                    ? null
-                                    : () => cancelRide(noShow: true),
-                                icon: const Icon(Icons.person_off_outlined),
-                                label: const Text('Passagier niet verschenen'),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.red.shade700,
-                                ),
-                              ),
+                          if (!_isWaiting) const SizedBox(height: 8),
+                          if (_isWaiting)
+                            _primary(
+                              'Rit hervatten',
+                              Icons.play_arrow,
+                              toggleMidRideWait,
+                            )
+                          else
+                            OutlinedButton.icon(
+                              onPressed: _busy ? null : toggleMidRideWait,
+                              icon: const Icon(Icons.pause),
+                              label: const Text('Tussenstop'),
                             ),
                         ],
                         if (canCancel) ...[
-                          const SizedBox(height: 20),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 55,
-                            child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.red,
-                              ),
-
-                              onPressed:
-                                  isCancelling ||
-                                      isUpdating ||
-                                      isCompletingRide ||
-                                      isTogglingWait
-                                  ? null
-                                  : cancelRide,
-                              child: isCancelling
-                                  ? const CircularProgressIndicator(
-                                      color: Colors.white,
-                                    )
-                                  : const Text(
-                                      "Annuleer Rit",
-                                      style: TextStyle(
-                                        fontSize: 18,
-                                        color: Colors.white,
-                                      ),
-                                    ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : () => cancelRide(),
+                            icon: const Icon(Icons.close),
+                            label: const Text('Rit annuleren'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.red.shade700,
+                              side: BorderSide(color: Colors.red.shade300),
                             ),
                           ),
                         ],
+                        if (isFinished)
+                          _primary(
+                            'Terug naar dashboard',
+                            Icons.dashboard_outlined,
+                            _goToDashboard,
+                          ),
                       ],
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             );
           },
         ),
+      ),
+    );
+  }
+
+  Widget _metric(
+    String label,
+    String value,
+    String detail, {
+    Color accent = _ink,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE1E5EA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label),
+          const SizedBox(height: 8),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 30,
+              fontWeight: FontWeight.w800,
+              color: accent,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(detail),
+        ],
+      ),
+    );
+  }
+
+  Widget _primary(String label, IconData icon, VoidCallback action) {
+    return SizedBox(
+      height: 52,
+      child: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: _ink,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        onPressed: _busy ? null : action,
+        icon: _busy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(icon),
+        label: Text(label),
       ),
     );
   }

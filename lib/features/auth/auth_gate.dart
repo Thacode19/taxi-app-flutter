@@ -8,7 +8,6 @@ import '../driver/pending_approval_screen.dart';
 import '../admin/dashboard_stub.dart';
 import 'login_screen.dart';
 
-
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
 

@@ -1,9 +1,7 @@
 import 'package:geolocator/geolocator.dart';
 
 class LocationService {
-
   Future<Position> getCurrentLocation() async {
-
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
       throw Exception("Location services disabled");
@@ -19,8 +17,11 @@ class LocationService {
       throw Exception("Location permission permanently denied");
     }
 
+    if (permission == LocationPermission.denied) {
+      throw Exception('Locatietoestemming geweigerd');
+    }
     return await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.high,
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
     );
   }
 }

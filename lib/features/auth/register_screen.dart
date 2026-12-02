@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/zizzr_account_page.dart';
 import '../../services/auth_service.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -17,20 +18,27 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final TextEditingController passwordController = TextEditingController();
 
   bool isLoading = false;
+  final _form = GlobalKey<FormState>();
 
   Future<void> registerUser() async {
+    if (isLoading || !(_form.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
     setState(() => isLoading = true);
 
-    final result = await auth.registerPassenger(
-      name: nameController.text,
-      phone: phoneController.text,
-      email: emailController.text,
-      password: passwordController.text,
-    );
-
-    setState(() => isLoading = false);
+    String? result;
+    try {
+      result = await auth.registerPassenger(
+        name: nameController.text,
+        phone: phoneController.text,
+        email: emailController.text,
+        password: passwordController.text,
+      );
+    } catch (_) {
+      result = 'Er ging iets mis. Probeer opnieuw.';
+    }
 
     if (!mounted) return;
+    setState(() => isLoading = false);
 
     if (result == null) {
       Navigator.pop(context); // terug naar login/map flow
@@ -51,75 +59,38 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text(
-                "Register",
-                style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-              ),
-
-              const SizedBox(height: 24),
-
-              TextField(
-                controller: nameController,
-                decoration: const InputDecoration(
-                  labelText: "Name",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-
-              const SizedBox(height: 16),
-
-              TextField(
-                controller: phoneController,
-                decoration: const InputDecoration(
-                  labelText: "Phone",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-
-              const SizedBox(height: 16),
-
-              TextField(
-                controller: emailController,
-                decoration: const InputDecoration(
-                  labelText: "Email",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-
-              const SizedBox(height: 16),
-
-              TextField(
-                controller: passwordController,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: "Password",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: isLoading ? null : registerUser,
-                  child: isLoading
-                      ? const CircularProgressIndicator()
-                      : const Text("Register"),
-                ),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => ZizzrAccountPage(
+    heading: 'Maak je account',
+    subtitle: 'Bestel eenvoudig een rit met Zizzr.',
+    children: [
+      Form(
+        key: _form,
+        child: Column(
+          children: [
+            ZizzrField(
+              label: 'Naam',
+              controller: nameController,
+              keyboard: TextInputType.text,
+            ),
+            ZizzrField(
+              label: 'Telefoonnummer',
+              controller: phoneController,
+              keyboard: TextInputType.phone,
+            ),
+            ZizzrField(
+              label: 'E-mailadres',
+              controller: emailController,
+              keyboard: TextInputType.emailAddress,
+            ),
+            ZizzrField(
+              label: 'Wachtwoord',
+              controller: passwordController,
+              secret: true,
+            ),
+            zButton('Registreren', isLoading, registerUser),
+          ],
         ),
       ),
-    );
-  }
+    ],
+  );
 }

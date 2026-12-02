@@ -6,15 +6,12 @@ class AdminDashboard extends StatelessWidget {
   const AdminDashboard({super.key});
 
   Future<void> _setStatus(String uid, String status) async {
-  await FirebaseFirestore.instance
-      .collection('users')
-      .doc(uid)
-      .update({
-    'verificationStatus': status,
-    'isActive': status == 'approved',
-    if (status != 'approved') 'isOnline': false,
-  });
-}
+    await FirebaseFirestore.instance.collection('users').doc(uid).update({
+      'verificationStatus': status,
+      'isActive': status == 'approved',
+      if (status != 'approved') 'isOnline': false,
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -67,10 +64,7 @@ class AdminDashboard extends StatelessWidget {
               final data = doc.data() as Map<String, dynamic>;
 
               return Card(
-                margin: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
+                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Column(
@@ -87,9 +81,7 @@ class AdminDashboard extends StatelessWidget {
                       Text("Email: ${data['email'] ?? '-'}"),
                       Text("Voertuig: ${data['vehicle'] ?? '-'}"),
                       Text("Kenteken: ${data['plateNumber'] ?? '-'}"),
-                      Text(
-                        "Rijbewijsnummer: ${data['licenseNumber'] ?? '-'}",
-                      ),
+                      Text("Rijbewijsnummer: ${data['licenseNumber'] ?? '-'}"),
                       const SizedBox(height: 12),
                       Row(
                         children: [

@@ -8,6 +8,8 @@ import '../../services/notification_service.dart';
 import 'driver_ride_control.dart';
 import 'ride_detail_screen.dart';
 import 'driver_history.dart';
+import '../../core/theme/zizzr_theme.dart';
+import '../../core/widgets/zizzr_wordmark.dart';
 
 class DriverRequestScreen extends StatefulWidget {
   final String driverId;
@@ -162,6 +164,81 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
     if (mounted) setState(() => isCheckingRide = false);
   }
 
+  Widget _statCard({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: ZizzrColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 26),
+          const SizedBox(height: 12),
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 6),
+          Text(value, style: Theme.of(context).textTheme.titleLarge),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyState({required bool isOnline}) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 88,
+              height: 88,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: ZizzrColors.success.withValues(alpha: 0.10),
+              ),
+              child: Icon(
+                isOnline ? Icons.radar_rounded : Icons.directions_car_outlined,
+                size: 44,
+                color: ZizzrColors.success,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              isOnline
+                  ? 'Wachten op ritaanvragen'
+                  : 'Je bent momenteel offline',
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isOnline
+                  ? 'Nieuwe ritaanvragen verschijnen automatisch hier.'
+                  : 'Ga online wanneer je klaar bent om te rijden.',
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openHistory() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const DriverHistoryScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (isCheckingRide) {
@@ -174,21 +251,24 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Driver Dashboard"),
+        automaticallyImplyLeading: false,
+        title: Row(
+          children: [
+            const ZizzrWordmark(),
+            const SizedBox(width: 10),
+            Text('Driver', style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
         actions: [
           IconButton(
-            tooltip: "Verdiensten & ritten",
+            tooltip: 'Verdiensten & ritten',
             icon: const Icon(Icons.account_balance_wallet_outlined),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const DriverHistoryScreen()),
-              );
-            },
+            onPressed: _openHistory,
           ),
           IconButton(
+            tooltip: 'Uitloggen',
             onPressed: () => logout(context),
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
           ),
         ],
       ),
@@ -199,31 +279,168 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
             return const Center(child: CircularProgressIndicator());
           }
 
-          final userData = userSnap.data!.data() as Map<String, dynamic>;
-          final isOnline = userData['isOnline'] ?? false;
+          final userData = userSnap.data!.data() as Map<String, dynamic>?;
+
+          if (userData == null) {
+            return const Center(
+              child: Text('Chauffeursprofiel niet gevonden.'),
+            );
+          }
+
+          final isOnline = userData['isOnline'] == true;
+
+          final name = userData['name'] as String? ?? 'Chauffeur';
+
+          final earnings = (userData['earnings'] as num?)?.toDouble() ?? 0.0;
+
+          final ratingSum = (userData['ratingSum'] as num?)?.toDouble() ?? 0.0;
+
+          final ratingCount = (userData['ratingCount'] as num?)?.toInt() ?? 0;
+
+          final averageRating = ratingCount > 0
+              ? ratingSum / ratingCount
+              : null;
 
           return Column(
             children: [
-              SwitchListTile(
-                title: Text(
-                  isOnline ? "🟢 Online" : "🔴 Offline",
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                  ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Chauffeursdashboard',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Hallo, $name!',
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                    const SizedBox(height: 16),
+
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: ZizzrColors.primary,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 10,
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: isOnline
+                                      ? Colors.greenAccent
+                                      : Colors.grey,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  isOnline
+                                      ? 'Je bent online'
+                                      : 'Je bent offline',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              Switch(
+                                value: isOnline,
+                                activeThumbColor: Colors.white,
+                                activeTrackColor: ZizzrColors.success,
+                                onChanged: (value) async {
+                                  try {
+                                    await setOnline(value);
+                                  } catch (e) {
+                                    if (!mounted) return;
+
+                                    ScaffoldMessenger.of(
+                                      this.context,
+                                    ).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Status wijzigen mislukt.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          Text(
+                            isOnline
+                                ? 'Je bent beschikbaar voor nieuwe ritten.'
+                                : 'Ga online om ritten te ontvangen.',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _statCard(
+                            label: 'Totale inkomsten',
+                            value: 'SRD ${earnings.toStringAsFixed(2)}',
+                            icon: Icons.account_balance_wallet_outlined,
+                            color: ZizzrColors.success,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _statCard(
+                            label: 'Beoordeling',
+                            value: averageRating == null
+                                ? 'Nog geen'
+                                : '${averageRating.toStringAsFixed(1)} / 5',
+                            icon: Icons.star_rounded,
+                            color: ZizzrColors.warning,
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    OutlinedButton.icon(
+                      onPressed: _openHistory,
+                      icon: const Icon(Icons.history_rounded),
+                      label: const Text('Mijn ritten'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(double.infinity, 48),
+                      ),
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    Text(
+                      'Beschikbare ritten',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ],
                 ),
-                value: isOnline,
-                onChanged: (v) => setOnline(v),
               ),
-              const Divider(),
+
               Expanded(
                 child: !isOnline
-                    ? const Center(
-                        child: Text(
-                          "Ga online om ritten te ontvangen",
-                          style: TextStyle(fontSize: 18),
-                        ),
-                      )
+                    ? _emptyState(isOnline: false)
                     : StreamBuilder<QuerySnapshot>(
                         stream: FirebaseFirestore.instance
                             .collection('rides')
@@ -249,12 +466,7 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                           final docs = snap.data!.docs;
 
                           if (docs.isEmpty) {
-                            return const Center(
-                              child: Text(
-                                "Geen ritten beschikbaar",
-                                style: TextStyle(fontSize: 18),
-                              ),
-                            );
+                            return _emptyState(isOnline: true);
                           }
 
                           return ListView.builder(
@@ -266,7 +478,7 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                               final km = ((data['distanceKm'] ?? 0) as num)
                                   .toDouble()
                                   .toStringAsFixed(2);
-
+                              final price = (data['price'] as num?)?.toDouble();
                               final pickup = data['pickup'] as GeoPoint?;
                               final destination =
                                   data['destination'] as GeoPoint?;
@@ -293,19 +505,53 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
                                           children: [
-                                            Text(
-                                              "Rit ${i + 1}  •  $km km",
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.bold,
-                                                fontSize: 16,
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    'Zizzr Standard',
+                                                    style: Theme.of(
+                                                      context,
+                                                    ).textTheme.titleMedium,
+                                                  ),
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    '$km km',
+                                                    style: Theme.of(
+                                                      context,
+                                                    ).textTheme.bodySmall,
+                                                  ),
+                                                ],
                                               ),
                                             ),
+                                            Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.end,
+                                              children: [
+                                                Text(
+                                                  price == null
+                                                      ? 'Onbekend'
+                                                      : 'SRD ${price.toStringAsFixed(2)}',
+                                                  style: const TextStyle(
+                                                    color: ZizzrColors.success,
+                                                    fontSize: 18,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                const Text(
+                                                  'Geschatte ritprijs',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(width: 8),
                                             const Icon(
-                                              Icons.chevron_right,
-                                              color: Colors.black45,
+                                              Icons.chevron_right_rounded,
                                             ),
                                           ],
                                         ),

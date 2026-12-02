@@ -14,6 +14,9 @@ import './features/passenger/ride_tracking_screen.dart';
 import './features/passenger/passenger_history.dart';
 import './infoscreen.dart';
 import 'services/zizzr_api_service.dart';
+import 'core/theme/zizzr_theme.dart';
+import 'core/widgets/zizzr_wordmark.dart';
+import 'core/widgets/zizzr_search_radar.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
@@ -307,28 +310,39 @@ class _MapScreenState extends State<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     if (errorMessage != null) {
       return Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.location_off, size: 60, color: Colors.red),
-                const SizedBox(height: 16),
-                Text(
-                  errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 16),
-                ),
-                const SizedBox(height: 24),
-                ElevatedButton.icon(
-                  onPressed: getLocation,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text("Probeer opnieuw"),
-                ),
-              ],
+        appBar: AppBar(title: const ZizzrWordmark()),
+        body: SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.location_off_outlined,
+                    size: 64,
+                    color: ZizzrColors.danger,
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'Locatie niet beschikbaar',
+                    style: theme.textTheme.titleLarge,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(errorMessage!, textAlign: TextAlign.center),
+                  const SizedBox(height: 24),
+                  ElevatedButton.icon(
+                    onPressed: getLocation,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Probeer opnieuw'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -336,12 +350,36 @@ class _MapScreenState extends State<MapScreen> {
     }
 
     if (currentLocation == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(
+        appBar: AppBar(title: const ZizzrWordmark()),
+        body: const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 20),
+              Text('Je locatie wordt opgehaald...'),
+            ],
+          ),
+        ),
+      );
     }
 
+    final hasRoute =
+        searchedLocation != null &&
+        routeDistance != null &&
+        routeDuration != null &&
+        routePoints.isNotEmpty;
+
+    final estimatedFare = hasRoute
+        ? FareCalculator.estimateFare(routeDistance! / 1000)
+        : 0.0;
+
     return Scaffold(
+      backgroundColor: Colors.white,
+
       appBar: AppBar(
-        title: const Text("Taxi App"),
+        title: const ZizzrWordmark(),
         actions: [
           StreamBuilder<User?>(
             stream: FirebaseAuth.instance.authStateChanges(),
@@ -349,14 +387,15 @@ class _MapScreenState extends State<MapScreen> {
               final user = snapshot.data;
 
               if (user == null) {
-                return IconButton(
-                  icon: const Icon(Icons.login),
-                  onPressed: () async {
-                    await Navigator.push(
+                return TextButton.icon(
+                  onPressed: () {
+                    Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const LoginScreen()),
                     );
                   },
+                  icon: const Icon(Icons.login_rounded),
+                  label: const Text('Inloggen'),
                 );
               }
 
@@ -364,8 +403,8 @@ class _MapScreenState extends State<MapScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    tooltip: "Mijn ritten",
-                    icon: const Icon(Icons.history),
+                    tooltip: 'Mijn ritten',
+                    icon: const Icon(Icons.history_rounded),
                     onPressed: () {
                       Navigator.push(
                         context,
@@ -375,269 +414,751 @@ class _MapScreenState extends State<MapScreen> {
                       );
                     },
                   ),
-                  PopupMenuButton(
-                    icon: const Icon(Icons.person),
-                    itemBuilder: (context) => [
-                      PopupMenuItem(child: Text("Email: ${user.email}")),
-                      PopupMenuItem(
-                        child: const Text("Logout"),
-                        onTap: () async {
-                          await FirebaseAuth.instance.signOut();
-                        },
+                  PopupMenuButton<String>(
+                    tooltip: 'Mijn account',
+                    icon: const CircleAvatar(
+                      radius: 17,
+                      backgroundColor: ZizzrColors.background,
+                      child: Icon(
+                        Icons.person_outline_rounded,
+                        color: ZizzrColors.primary,
                       ),
-                      PopupMenuItem(
-                        child: const Text("user-info"),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const TestScreen(),
-                            ),
-                          );
-                        },
+                    ),
+                    onSelected: (value) async {
+                      if (value == 'logout') {
+                        await FirebaseAuth.instance.signOut();
+                      } else if (value == 'profile') {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const TestScreen()),
+                        );
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem<String>(
+                        enabled: false,
+                        child: Text(user.email ?? 'Mijn account'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'profile',
+                        child: Text('Mijn profiel'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'logout',
+                        child: Text('Uitloggen'),
                       ),
                     ],
                   ),
+                  const SizedBox(width: 8),
                 ],
               );
             },
           ),
         ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(140),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: TextField(
-                  controller: searchController,
-                  decoration: InputDecoration(
-                    hintText: "Zoek bestemming...",
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    suffixIcon: searchController.text.isNotEmpty
-                        ? IconButton(
-                            onPressed: () {
-                              searchController.clear();
-                              setState(() {
-                                results.clear();
-                                searchedLocation = null;
-                                routePoints.clear();
-                                routeDistance = null;
-                                routeDuration = null;
-                              });
-                            },
-                            icon: const Icon(Icons.clear),
-                          )
-                        : null,
-                  ),
-                  onChanged: (value) {
-                    setState(() {});
-                    if (debounce?.isActive ?? false) debounce!.cancel();
-                    debounce = Timer(
-                      const Duration(milliseconds: 500),
-                      () => searchLocation(value),
-                    );
-                  },
-                ),
-              ),
-              if (isSearching) const LinearProgressIndicator(),
-              if (results.isNotEmpty)
-                Container(
-                  color: Colors.white,
-                  height: 120,
-                  child: ListView.builder(
-                    itemCount: results.length,
-                    itemBuilder: (context, index) {
-                      final item = results[index];
-                      return ListTile(
-                        title: Text(
-                          item.displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () {
-                          final location = LatLng(item.lat, item.lon);
-                          searchedLocation = location;
-                          results.clear();
-                          searchController.clear();
-                          if (currentLocation != null) {
-                            getRoute(currentLocation!, location);
-                          }
-                          setState(() {});
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            mapController.move(location, 16);
-                          });
-                        },
-                      );
-                    },
-                  ),
-                ),
-            ],
-          ),
-        ),
       ),
-      body: Stack(
-        children: [
-          FlutterMap(
-            mapController: mapController,
-            options: MapOptions(
-              initialCenter: currentLocation!,
-              initialZoom: 15,
-            ),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.zizzr.app',
-              ),
-              PolylineLayer(
-                polylines: [
-                  if (routePoints.isNotEmpty)
-                    Polyline(
-                      points: routePoints,
-                      strokeWidth: 4,
-                      color: Colors.green,
+
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            // KAART
+            Expanded(
+              child: Stack(
+                children: [
+                  FlutterMap(
+                    mapController: mapController,
+                    options: MapOptions(
+                      initialCenter: currentLocation!,
+                      initialZoom: 15,
                     ),
-                ],
-              ),
-              MarkerLayer(
-                markers: [
-                  Marker(
-                    point: currentLocation!,
-                    width: 80,
-                    height: 80,
-                    child: const Icon(
-                      Icons.person_pin_circle,
-                      size: 40,
-                      color: Colors.blue,
-                    ),
+                    children: [
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.zizzr.app',
+                      ),
+                      PolylineLayer(
+                        polylines: [
+                          if (routePoints.isNotEmpty)
+                            Polyline(
+                              points: routePoints,
+                              strokeWidth: 5,
+                              color: ZizzrColors.primary,
+                            ),
+                        ],
+                      ),
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: currentLocation!,
+                            width: 48,
+                            height: 48,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: ZizzrColors.accent.withValues(
+                                  alpha: 0.25,
+                                ),
+                              ),
+                              child: Center(
+                                child: Container(
+                                  width: 20,
+                                  height: 20,
+                                  decoration: BoxDecoration(
+                                    color: ZizzrColors.primary,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 3,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (searchedLocation != null)
+                            Marker(
+                              point: searchedLocation!,
+                              width: 44,
+                              height: 44,
+                              child: const Icon(
+                                Icons.location_on_rounded,
+                                color: ZizzrColors.success,
+                                size: 42,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const RichAttributionWidget(
+                        attributions: [
+                          TextSourceAttribution('OpenStreetMap contributors'),
+                        ],
+                      ),
+                    ],
                   ),
-                  if (searchedLocation != null)
-                    Marker(
-                      point: searchedLocation!,
-                      width: 80,
-                      height: 80,
-                      child: const Icon(
-                        Icons.location_on,
-                        size: 40,
-                        color: Colors.red,
+
+                  // Huidige locatie
+                  Positioned(
+                    top: 16,
+                    left: 16,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(30),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.08),
+                            blurRadius: 12,
+                          ),
+                        ],
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(
+                            Icons.circle,
+                            size: 10,
+                            color: ZizzrColors.success,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Je huidige locatie',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                  ),
+
+                  // Centreer de kaart
+                  Positioned(
+                    right: 16,
+                    bottom: 44,
+                    child: FloatingActionButton.small(
+                      heroTag: 'passenger-location',
+                      tooltip: 'Mijn locatie',
+                      onPressed: () {
+                        mapController.move(currentLocation!, 15);
+                      },
+                      child: const Icon(Icons.my_location_rounded),
+                    ),
+                  ),
                 ],
               ),
-            ],
-          ),
-          if (routeDistance != null && routeDuration != null)
-            Positioned(
-              top: 16,
-              left: 16,
-              right: 16,
-              child: Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.95),
-                  borderRadius: BorderRadius.circular(10),
+            ),
+
+            // ONDERSTE BESTELKAART
+            Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(28),
                 ),
-                child: Text(
-                  "Afstand: ${(routeDistance! / 1000).toStringAsFixed(2)} km"
-                  " | Tijd: ${(routeDuration! / 60).toStringAsFixed(0)} min"
-                  "\nGeschatte prijs: srd ${FareCalculator.estimateFare(routeDistance! / 1000).ceil()}"
-                  " (excl. eventuele wachttijd)",
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.bold),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.08),
+                    blurRadius: 24,
+                    offset: const Offset(0, -5),
+                  ),
+                ],
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: ZizzrColors.border,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    Text('Welkom bij Zizzr', style: theme.textTheme.bodySmall),
+
+                    const SizedBox(height: 4),
+
+                    Text(
+                      'Waar gaan we naartoe?',
+                      style: theme.textTheme.headlineMedium,
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    TextField(
+                      controller: searchController,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        hintText: 'Zoek je bestemming',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: searchController.text.isNotEmpty
+                            ? IconButton(
+                                tooltip: 'Wis bestemming',
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () {
+                                  debounce?.cancel();
+                                  searchController.clear();
+
+                                  setState(() {
+                                    results.clear();
+                                    searchedLocation = null;
+                                    routePoints.clear();
+                                    routeDistance = null;
+                                    routeDuration = null;
+                                  });
+
+                                  mapController.move(currentLocation!, 15);
+                                },
+                              )
+                            : null,
+                      ),
+                      onChanged: (value) {
+                        debounce?.cancel();
+
+                        setState(() {
+                          results.clear();
+                          searchedLocation = null;
+                          routePoints.clear();
+                          routeDistance = null;
+                          routeDuration = null;
+                        });
+                      },
+                      onSubmitted: (value) {
+                        debounce?.cancel();
+                        searchLocation(value.trim());
+                      },
+                    ),
+
+                    if (isSearching)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: LinearProgressIndicator(),
+                      ),
+
+                    if (results.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 160),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.only(top: 8),
+                          itemCount: results.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final item = results[index];
+
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.location_on_outlined),
+                              title: Text(
+                                item.displayName,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: () async {
+                                final location = LatLng(item.lat, item.lon);
+
+                                FocusScope.of(context).unfocus();
+
+                                setState(() {
+                                  searchedLocation = location;
+                                  searchController.text = item.displayName;
+                                  results.clear();
+                                  routePoints.clear();
+                                  routeDistance = null;
+                                  routeDuration = null;
+                                });
+
+                                await getRoute(currentLocation!, location);
+
+                                if (!mounted) return;
+
+                                if (routePoints.isNotEmpty) {
+                                  mapController.fitCamera(
+                                    CameraFit.bounds(
+                                      bounds: LatLngBounds.fromPoints(
+                                        routePoints,
+                                      ),
+                                      padding: const EdgeInsets.all(50),
+                                    ),
+                                  );
+                                }
+                              },
+                            );
+                          },
+                        ),
+                      ),
+
+                    const SizedBox(height: 16),
+
+                    if (hasRoute) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: ZizzrColors.background,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: ZizzrColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: ZizzrColors.accent.withValues(
+                                  alpha: 0.20,
+                                ),
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: const Icon(
+                                Icons.local_taxi_rounded,
+                                size: 30,
+                                color: ZizzrColors.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Zizzr Standard',
+                                    style: theme.textTheme.titleMedium,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${(routeDistance! / 1000).toStringAsFixed(2)} km'
+                                    ' · '
+                                    '${(routeDuration! / 60).ceil()} min',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              'SRD ${estimatedFare.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ] else
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.my_location_rounded,
+                            size: 17,
+                            color: ZizzrColors.success,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Vertrek vanaf je huidige locatie',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
+                      ),
+
+                    const SizedBox(height: 16),
+
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: hasRoute && !isOrdering ? orderTaxi : null,
+                        child: isOrdering
+                            ? const SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Text('Bestel een Zizzr'),
+                      ),
+                    ),
+
+                    if (hasRoute) ...[
+                      const SizedBox(height: 10),
+                      Center(
+                        child: Text(
+                          'Geschatte prijs, excl. eventuele wachttijd',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
-          Positioned(
-            left: 16,
-            right: 80,
-            bottom: 16,
-            child: SizedBox(
-              height: 56,
-              child: ElevatedButton(
-                onPressed: isOrdering ? null : orderTaxi,
-                child: isOrdering
-                    ? const CircularProgressIndicator()
-                    : const Text("Bestel Taxi", style: TextStyle(fontSize: 18)),
-              ),
-            ),
-          ),
-          Positioned(
-            right: 16,
-            bottom: 16,
-            child: FloatingActionButton(
-              onPressed: () {
-                searchedLocation = null;
-                routePoints.clear();
-                routeDistance = null;
-                routeDuration = null;
-                setState(() {});
-                mapController.move(currentLocation!, 15);
-              },
-              child: const Icon(Icons.my_location),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class WaitingScreen extends StatelessWidget {
+class WaitingScreen extends StatefulWidget {
   final String rideId;
 
   const WaitingScreen({super.key, required this.rideId});
 
-  Future<void> _cancelRide(BuildContext context) async {
-    try {
-      await ZizzrApiService.cancelPassengerRide(rideId: rideId);
+  @override
+  State<WaitingScreen> createState() => _WaitingScreenState();
+}
 
-      if (!context.mounted) return;
+class _WaitingScreenState extends State<WaitingScreen> {
+  late Stream<DocumentSnapshot<Map<String, dynamic>>> _rideStream;
 
-      Navigator.popUntil(context, (route) => route.isFirst);
-    } on ZizzrApiException catch (e) {
-      if (!context.mounted) return;
+  bool _isCancelling = false;
+  bool _isNavigating = false;
 
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
-    } catch (e) {
-      if (!context.mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Rit annuleren mislukt. Probeer opnieuw.'),
-        ),
-      );
-    }
+  @override
+  void initState() {
+    super.initState();
+    _loadRideStream();
   }
 
-  Future<void> _confirmCancel(BuildContext context) async {
+  void _loadRideStream() {
+    _rideStream = FirebaseFirestore.instance
+        .collection('rides')
+        .doc(widget.rideId)
+        .snapshots();
+  }
+
+  void _goHome() {
+    if (!mounted) return;
+
+    Navigator.popUntil(context, (route) => route.isFirst);
+  }
+
+  Future<void> _confirmCancel() async {
+    if (_isCancelling || _isNavigating) return;
+
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text("Rit annuleren?"),
-        content: const Text("Weet je zeker dat je de rit wilt annuleren?"),
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Rit annuleren?'),
+        content: const Text('Wil je stoppen met zoeken naar een chauffeur?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text("Nee, wacht"),
+            onPressed: () {
+              Navigator.pop(dialogContext, false);
+            },
+            child: const Text('Blijven zoeken'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text("Ja, annuleer"),
+            onPressed: () {
+              Navigator.pop(dialogContext, true);
+            },
+            style: TextButton.styleFrom(foregroundColor: ZizzrColors.danger),
+            child: const Text('Ja, annuleer'),
           ),
         ],
       ),
     );
 
-    if (confirmed == true && context.mounted) {
-      await _cancelRide(context);
+    if (!mounted || confirmed != true || _isCancelling || _isNavigating) {
+      return;
     }
+
+    await _cancelRide();
+  }
+
+  Future<void> _cancelRide() async {
+    if (_isCancelling || _isNavigating) return;
+
+    setState(() => _isCancelling = true);
+
+    try {
+      await ZizzrApiService.cancelPassengerRide(rideId: widget.rideId);
+
+      if (!mounted) return;
+
+      _goHome();
+    } on ZizzrApiException catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Annuleren mislukt. Probeer opnieuw.')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isCancelling = false);
+      }
+    }
+  }
+
+  void _openRideTracking() {
+    if (_isNavigating || _isCancelling) return;
+
+    _isNavigating = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => RideTrackingScreen(rideId: widget.rideId),
+        ),
+      );
+    });
+  }
+
+  Widget _messageScreen({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String message,
+    required String buttonText,
+    required VoidCallback onPressed,
+  }) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Icon(icon, size: 64, color: color),
+            const SizedBox(height: 20),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleLarge,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            Text(message, textAlign: TextAlign.center),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: onPressed,
+                child: Text(buttonText),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _searchingContent() {
+    final theme = Theme.of(context);
+
+    return Column(
+      children: [
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  const ZizzrSearchRadar(),
+
+                  const SizedBox(height: 28),
+
+                  Text(
+                    'We zoeken je chauffeur',
+                    style: theme.textTheme.headlineMedium,
+                    textAlign: TextAlign.center,
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  Text(
+                    'We zoeken een beschikbare chauffeur '
+                    'in jouw omgeving.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: ZizzrColors.textSecondary,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: const LinearProgressIndicator(
+                      minHeight: 4,
+                      color: ZizzrColors.success,
+                      backgroundColor: ZizzrColors.border,
+                    ),
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: ZizzrColors.background,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: ZizzrColors.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: ZizzrColors.accent.withValues(alpha: 0.20),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(
+                            Icons.local_taxi_rounded,
+                            size: 28,
+                            color: ZizzrColors.primary,
+                          ),
+                        ),
+
+                        const SizedBox(width: 14),
+
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Zizzr Standard',
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Wachten op acceptatie',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle_rounded,
+                        color: ZizzrColors.success,
+                        size: 22,
+                      ),
+                      SizedBox(width: 12),
+                      Expanded(child: Text('Ritaanvraag ontvangen')),
+                    ],
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  const Row(
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: ZizzrColors.success,
+                        ),
+                      ),
+                      SizedBox(width: 12),
+                      Expanded(child: Text('Chauffeur zoeken...')),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 20),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _isCancelling ? null : _confirmCancel,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: ZizzrColors.danger,
+                side: const BorderSide(color: ZizzrColors.danger),
+              ),
+              icon: _isCancelling
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.close_rounded),
+              label: Text(
+                _isCancelling ? 'Bezig met annuleren...' : 'Annuleer rit',
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -645,99 +1166,82 @@ class WaitingScreen extends StatelessWidget {
     return PopScope(
       canPop: false,
       child: Scaffold(
-        appBar: AppBar(title: const Text("Taxi zoeken")),
-        body: StreamBuilder<DocumentSnapshot>(
-          stream: FirebaseFirestore.instance
-              .collection('rides')
-              .doc(rideId)
-              .snapshots(),
-          builder: (context, snapshot) {
-            if (!snapshot.hasData) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            final data = snapshot.data!.data() as Map<String, dynamic>;
-            final status = data['status'];
-
-            // Zodra de rit verder is dan 'searching' (geaccepteerd,
-            // gearriveerd, onderweg, of zelfs al voltooid als dat razendsnel
-            // ging terwijl het scherm dicht was), horen we niet meer hier
-            // te staan te wachten — RideTrackingScreen kan élke status
-            // correct tonen.
-            if (status == 'accepted' ||
-                status == 'arrived' ||
-                status == 'started' ||
-                status == 'completed') {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                Navigator.pushReplacement(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => RideTrackingScreen(rideId: rideId),
-                  ),
+        backgroundColor: Colors.white,
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          title: const ZizzrWordmark(),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 20),
+              child: Icon(Icons.shield_outlined, color: ZizzrColors.success),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+            stream: _rideStream,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return _messageScreen(
+                  icon: Icons.wifi_off_rounded,
+                  color: ZizzrColors.textSecondary,
+                  title: 'Verbinding onderbroken',
+                  message:
+                      'We kunnen je ritstatus momenteel '
+                      'niet ophalen. Je rit is niet '
+                      'automatisch geannuleerd.',
+                  buttonText: 'Probeer opnieuw',
+                  onPressed: () {
+                    setState(_loadRideStream);
+                  },
                 );
-              });
-            }
+              }
 
-            if (status == 'cancelled') {
-              return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.cancel, size: 70, color: Colors.red),
-                    const SizedBox(height: 16),
-                    const Text(
-                      "Rit geannuleerd",
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      onPressed: () =>
-                          Navigator.popUntil(context, (route) => route.isFirst),
-                      child: const Text("Terug naar Home"),
-                    ),
-                  ],
-                ),
-              );
-            }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
 
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const CircularProgressIndicator(),
-                    const SizedBox(height: 24),
-                    const Text(
-                      "Zoeken naar beschikbare chauffeur...",
-                      style: TextStyle(fontSize: 18),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 48),
+              final data = snapshot.data!.data();
 
-                    SizedBox(
-                      width: double.infinity,
-                      height: 50,
-                      child: OutlinedButton.icon(
-                        onPressed: () => _confirmCancel(context),
-                        icon: const Icon(Icons.close, color: Colors.red),
-                        label: const Text(
-                          "Annuleer rit",
-                          style: TextStyle(color: Colors.red, fontSize: 16),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Colors.red),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
+              if (data == null) {
+                return _messageScreen(
+                  icon: Icons.info_outline_rounded,
+                  color: ZizzrColors.textSecondary,
+                  title: 'Rit niet gevonden',
+                  message: 'Deze rit is niet meer beschikbaar.',
+                  buttonText: 'Terug naar home',
+                  onPressed: _goHome,
+                );
+              }
+
+              final status = data['status'];
+
+              if (status == 'cancelled') {
+                return _messageScreen(
+                  icon: Icons.cancel_outlined,
+                  color: ZizzrColors.danger,
+                  title: 'Rit geannuleerd',
+                  message:
+                      'Je kunt op ieder moment '
+                      'een nieuwe Zizzr bestellen.',
+                  buttonText: 'Terug naar home',
+                  onPressed: _goHome,
+                );
+              }
+
+              if (status == 'accepted' ||
+                  status == 'arrived' ||
+                  status == 'started' ||
+                  status == 'completed') {
+                _openRideTracking();
+
+                return const Center(child: CircularProgressIndicator());
+              }
+
+              return _searchingContent();
+            },
+          ),
         ),
       ),
     );

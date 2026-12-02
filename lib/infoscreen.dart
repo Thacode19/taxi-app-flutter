@@ -1,90 +1,73 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'core/widgets/zizzr_account_page.dart';
 
-class TestScreen extends StatefulWidget {
+class TestScreen extends StatelessWidget {
   const TestScreen({super.key});
-
-  @override
-  State<TestScreen> createState() => _TestScreenState();
-}
-
-class _TestScreenState extends State<TestScreen> {
-  User? user = FirebaseAuth.instance.currentUser;
-  Map<String, dynamic>? userData;
-  bool isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    fetchUserData();
-  }
-
-  Future<void> fetchUserData() async {
-    if (user == null) return;
-
-    final doc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user!.uid)
-        .get();
-
-    if (doc.exists) {
-      setState(() {
-        userData = doc.data();
-        isLoading = false;
-      });
-    } else {
-      setState(() {
-        isLoading = false;
-      });
-    }
-  }
-
-  Future<void> logout() async {
-    await FirebaseAuth.instance.signOut();
-
-    // eventueel redirect naar login
-    if (context.mounted) {
-      Navigator.pushReplacementNamed(context, '/login');
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
-      return const Scaffold(
-        body: Center(child: Text("Niet ingelogd")),
-      );
+      return const Scaffold(body: Center(child: Text('Niet ingelogd')));
     }
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text("Test Screen"),
-      ),
-      body: isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : userData == null
-              ? const Center(child: Text("Geen user data gevonden"))
-              : Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text("UID: ${user!.uid}"),
-                      const SizedBox(height: 10),
-                      Text("Email: ${userData!['email']}"),
-                      Text("Naam: ${userData!['name']}"),
-                      Text("Telefoon: ${userData!['phone']}"),
-                      Text("Role: ${userData!['role']}"),
-                      const SizedBox(height: 20),
-
-                      ElevatedButton(
-                        onPressed: logout,
-                        child: const Text("Logout"),
-                      ),
-                    ],
-                  ),
-                ),
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .snapshots(),
+      builder: (context, snap) {
+        final data = snap.data?.data();
+        return ZizzrAccountPage(
+          heading: 'Mijn profiel',
+          subtitle: 'Je persoonlijke gegevens',
+          children: [
+            if (snap.hasError)
+              const Text('Profiel kon niet worden geladen.')
+            else if (!snap.hasData)
+              const Center(child: CircularProgressIndicator())
+            else if (data == null)
+              const Text('Geen profiel gevonden.')
+            else ...[
+              const CircleAvatar(
+                radius: 32,
+                backgroundColor: Color(0xFFE1F0E8),
+                child: Icon(Icons.person, color: zInk),
+              ),
+              ListTile(
+                title: const Text('Naam'),
+                subtitle: Text('${data['name'] ?? "—"}'),
+              ),
+              ListTile(
+                title: const Text('E-mailadres'),
+                subtitle: Text('${data['email'] ?? user.email ?? "—"}'),
+              ),
+              ListTile(
+                title: const Text('Telefoonnummer'),
+                subtitle: Text('${data['phone'] ?? "—"}'),
+              ),
+            ],
+            const SizedBox(height: 24),
+            OutlinedButton(
+              onPressed: () async {
+                try {
+                  await FirebaseAuth.instance.signOut();
+                  if (!context.mounted) return;
+                  Navigator.of(context).popUntil((route) => route.isFirst);
+                } catch (_) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Uitloggen mislukt. Probeer opnieuw.'),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Uitloggen'),
+            ),
+          ],
+        );
+      },
     );
   }
 }

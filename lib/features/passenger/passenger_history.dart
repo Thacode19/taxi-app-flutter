@@ -41,7 +41,7 @@ class PassengerHistoryScreen extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  "Kon ritten niet laden:\n${snapshot.error}",
+                  "Kon ritten niet laden. Probeer opnieuw.",
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.red),
                 ),
@@ -55,10 +55,10 @@ class PassengerHistoryScreen extends StatelessWidget {
 
           final rides = snapshot.data!.docs.toList()
             ..sort((a, b) {
-              final aTime = (a.data() as Map<String, dynamic>)['createdAt']
-                  as Timestamp?;
-              final bTime = (b.data() as Map<String, dynamic>)['createdAt']
-                  as Timestamp?;
+              final aTime =
+                  (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
+              final bTime =
+                  (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
               if (aTime == null || bTime == null) return 0;
               return bTime.compareTo(aTime); // nieuwste eerst
             });
@@ -71,16 +71,23 @@ class PassengerHistoryScreen extends StatelessWidget {
             itemCount: rides.length,
             itemBuilder: (context, index) {
               final data = rides[index].data() as Map<String, dynamic>;
-              final price = data['finalPrice'] ?? data['price'] ?? 0;
-              final distanceKm = data['distanceKm'];
+              final statusValue = data['status'];
+              final price = statusValue == 'completed'
+                  ? data['finalPrice']
+                  : statusValue == 'cancelled'
+                  ? (data['cancellationFee'] ?? 0)
+                  : data['price'];
+              final priceLabel = price is num
+                  ? 'SRD ${price.toStringAsFixed(2)}'
+                  : '—';
+              final distanceKm = statusValue == 'completed'
+                  ? data['liveDistanceKm']
+                  : data['distanceKm'];
               final status = data['status'] ?? '';
               final rating = data['rating'];
 
               return Card(
-                margin: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
+                margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 child: ListTile(
                   title: Text(
                     distanceKm != null
@@ -92,14 +99,17 @@ class PassengerHistoryScreen extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      //Text("srd ${(price as num).toStringAsFixed(2)}"),
-                      Text("srd ${(price as num).ceil()}"),
+                      //Text(priceLabel),
+                      Text(priceLabel),
                       if (rating != null)
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.star,
-                                size: 14, color: Colors.amber),
+                            const Icon(
+                              Icons.star,
+                              size: 14,
+                              color: Colors.amber,
+                            ),
                             Text(
                               "$rating",
                               style: const TextStyle(fontSize: 12),

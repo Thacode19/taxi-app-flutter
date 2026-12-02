@@ -10,9 +10,7 @@ class DriverHistoryScreen extends StatelessWidget {
     final driver = FirebaseAuth.instance.currentUser!;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text("Verdiensten & ritten"),
-      ),
+      appBar: AppBar(title: const Text("Verdiensten & ritten")),
       body: Column(
         children: [
           // Totale verdiensten, live vanuit het profiel
@@ -24,22 +22,23 @@ class DriverHistoryScreen extends StatelessWidget {
             builder: (context, snap) {
               final earnings = snap.hasData && snap.data!.exists
                   ? ((snap.data!.data() as Map<String, dynamic>)['earnings'] ??
-                      0)
+                        0)
                   : 0;
               final userData = snap.hasData && snap.data!.exists
                   ? snap.data!.data() as Map<String, dynamic>
                   : <String, dynamic>{};
               final ratingCount = userData['ratingCount'] ?? 0;
               final ratingSum = userData['ratingSum'] ?? 0;
-              final avgRating =
-                  ratingCount > 0 ? (ratingSum / ratingCount) : null;
+              final avgRating = ratingCount > 0
+                  ? (ratingSum / ratingCount)
+                  : null;
 
               return Container(
                 width: double.infinity,
                 margin: const EdgeInsets.all(12),
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
-                  color: Colors.green.shade50,
+                  color: const Color(0xFFE1F0E8),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: Colors.green),
                 ),
@@ -51,11 +50,11 @@ class DriverHistoryScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      "srd ${(earnings as num).toStringAsFixed(2)}",
+                      "SRD ${(earnings as num).toStringAsFixed(2)}",
                       style: const TextStyle(
                         fontSize: 28,
                         fontWeight: FontWeight.bold,
-                        color: Colors.green,
+                        color: Color(0xFF15803D),
                       ),
                     ),
                     if (avgRating != null) ...[
@@ -63,8 +62,7 @@ class DriverHistoryScreen extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(Icons.star,
-                              size: 18, color: Colors.amber),
+                          const Icon(Icons.star, size: 18, color: Colors.amber),
                           const SizedBox(width: 4),
                           Text(
                             "${avgRating.toStringAsFixed(1)} ($ratingCount beoordelingen)",
@@ -91,7 +89,7 @@ class DriverHistoryScreen extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        "Kon ritten niet laden:\n${snapshot.error}",
+                        "Kon ritten niet laden. Probeer opnieuw.",
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.red),
                       ),
@@ -105,10 +103,12 @@ class DriverHistoryScreen extends StatelessWidget {
 
                 final rides = snapshot.data!.docs.toList()
                   ..sort((a, b) {
-                    final aTime = (a.data()
-                        as Map<String, dynamic>)['createdAt'] as Timestamp?;
-                    final bTime = (b.data()
-                        as Map<String, dynamic>)['createdAt'] as Timestamp?;
+                    final aTime =
+                        (a.data() as Map<String, dynamic>)['createdAt']
+                            as Timestamp?;
+                    final bTime =
+                        (b.data() as Map<String, dynamic>)['createdAt']
+                            as Timestamp?;
                     if (aTime == null || bTime == null) return 0;
                     return bTime.compareTo(aTime);
                   });
@@ -120,10 +120,19 @@ class DriverHistoryScreen extends StatelessWidget {
                 return ListView.builder(
                   itemCount: rides.length,
                   itemBuilder: (context, index) {
-                    final data =
-                        rides[index].data() as Map<String, dynamic>;
-                    final price = data['finalPrice'] ?? data['price'] ?? 0;
-                    final distanceKm = data['distanceKm'];
+                    final data = rides[index].data() as Map<String, dynamic>;
+                    final statusValue = data['status'];
+                    final price = statusValue == 'completed'
+                        ? data['finalPrice']
+                        : statusValue == 'cancelled'
+                        ? (data['cancellationFee'] ?? 0)
+                        : data['price'];
+                    final priceLabel = price is num
+                        ? 'SRD ${price.toStringAsFixed(2)}'
+                        : '—';
+                    final distanceKm = statusValue == 'completed'
+                        ? data['liveDistanceKm']
+                        : data['distanceKm'];
                     final status = data['status'] ?? '';
 
                     return Card(
@@ -137,10 +146,15 @@ class DriverHistoryScreen extends StatelessWidget {
                               ? "Rit van ${(distanceKm as num).toStringAsFixed(1)} km"
                               : "Rit",
                         ),
-                        subtitle: Text("Status: $status"),
-                        trailing: Text(
-                          "srd ${(price as num).toStringAsFixed(2)}",
-                        ),
+                        subtitle: Text(switch (status) {
+                          'completed' => 'Voltooid',
+                          'cancelled' => 'Geannuleerd',
+                          'accepted' => 'Geaccepteerd',
+                          'arrived' => 'Gearriveerd',
+                          'started' => 'Onderweg',
+                          _ => 'In behandeling',
+                        }),
+                        trailing: Text(priceLabel),
                       ),
                     );
                   },

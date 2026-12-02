@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/zizzr_account_page.dart';
 import '../../services/auth_service.dart';
 import './register_screen.dart';
 import '../driver/driver_register_screen.dart';
@@ -17,15 +18,22 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController passwordController = TextEditingController();
 
   bool isLoading = false;
+  final _form = GlobalKey<FormState>();
 
-  
   Future<void> loginUser() async {
+    if (isLoading || !(_form.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
     setState(() => isLoading = true);
 
-    final result = await auth.login(
-      email: emailController.text.trim(),
-      password: passwordController.text.trim(),
-    );
+    String? result;
+    try {
+      result = await auth.login(
+        email: emailController.text.trim(),
+        password: passwordController.text.trim(),
+      );
+    } catch (_) {
+      result = 'Er ging iets mis. Probeer opnieuw.';
+    }
 
     if (!mounted) return;
 
@@ -46,85 +54,48 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   @override
-  
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Text(
-                "Login",
-                style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-              ),
-
-              const SizedBox(height: 24),
-
-              TextField(
-                controller: emailController,
-                decoration: const InputDecoration(
-                  labelText: "Email",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-
-              const SizedBox(height: 16),
-
-              TextField(
-                controller: passwordController,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: "Password",
-                  border: OutlineInputBorder(),
-                ),
-              ),
-
-              const SizedBox(height: 24),
-
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: isLoading ? null : loginUser,
-                  child: isLoading
-                      ? const CircularProgressIndicator()
-                      : const Text("Login"),
-                ),
-              ),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const RegisterScreen(),
-                      ),
-                    );
-                  },
-                  child: const Text("Registreren als passagier"),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  onPressed: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const DriverRegisterScreen(),
-                      ),
-                    );
-                  },
-                  child: const Text("Registreren als chauffeur"),
-                ),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => ZizzrAccountPage(
+    heading: 'Welkom bij Zizzr',
+    subtitle: 'Log in om verder te gaan.',
+    children: [
+      Form(
+        key: _form,
+        child: Column(
+          children: [
+            ZizzrField(
+              label: 'E-mailadres',
+              controller: emailController,
+              keyboard: TextInputType.emailAddress,
+            ),
+            ZizzrField(
+              label: 'Wachtwoord',
+              controller: passwordController,
+              secret: true,
+            ),
+            zButton('Inloggen', isLoading, loginUser),
+          ],
         ),
       ),
-    );
-  }
+      const SizedBox(height: 12),
+      OutlinedButton(
+        onPressed: isLoading
+            ? null
+            : () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const RegisterScreen()),
+              ),
+        child: const Text('Registreren als passagier'),
+      ),
+      const SizedBox(height: 12),
+      OutlinedButton(
+        onPressed: isLoading
+            ? null
+            : () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const DriverRegisterScreen()),
+              ),
+        child: const Text('Registreren als chauffeur'),
+      ),
+    ],
+  );
 }

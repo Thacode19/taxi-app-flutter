@@ -9,6 +9,10 @@ import '../../services/notification_service.dart';
 import '../../utils/fare_calculator.dart';
 //import 'package:cloud_functions/cloud_functions.dart';
 import 'package:taxi_passenger/services/zizzr_api_service.dart';
+import '../../core/theme/zizzr_theme.dart';
+import '../../core/widgets/zizzr_wordmark.dart';
+import '../../core/widgets/zizzr_ride_status.dart';
+import '../../core/widgets/zizzr_driver_card.dart';
 
 class RideTrackingScreen extends StatefulWidget {
   final String rideId;
@@ -34,10 +38,15 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
   bool _isFirstStatusUpdate = true;
 
   Timer? _tickTimer;
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _rideStream;
 
   @override
   void initState() {
     super.initState();
+    _rideStream = FirebaseFirestore.instance
+        .collection('rides')
+        .doc(widget.rideId)
+        .snapshots();
     // Enkel voor het live bijwerken van de stopwatch-weergave (1x/sec).
     _tickTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
@@ -258,18 +267,27 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
     }
   }
 
+  Widget _receiptRow(String label, String value) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+        ),
+        const SizedBox(width: 12),
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Taxi Tracking"),
+        title: const ZizzrWordmark(),
         automaticallyImplyLeading: false,
       ),
       bottomNavigationBar: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('rides')
-            .doc(widget.rideId)
-            .snapshots(),
+        stream: _rideStream,
         builder: (context, snapshot) {
           if (!snapshot.hasData || !snapshot.data!.exists) {
             return const SizedBox.shrink();
@@ -316,10 +334,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
       ),
 
       body: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('rides')
-            .doc(widget.rideId)
-            .snapshots(),
+        stream: _rideStream,
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
@@ -372,108 +387,243 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
           // ===============================
           // COMPLETED / CANCELLED
           // ===============================
-          if (status == 'completed' || status == 'cancelled') {
-            final alreadyRated = data['rating'] != null;
 
-            return Center(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      status == 'completed' ? Icons.check_circle : Icons.cancel,
-                      size: 90,
-                      color: status == 'completed' ? Colors.green : Colors.red,
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      message(status),
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    if (status == 'completed' && finalPrice != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        "Totaal: srd ${finalPrice.toStringAsFixed(2)}",
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (waitCost != null && waitCost > 0)
-                        Text(
-                          "(waarvan srd ${waitCost.toStringAsFixed(2)} wachtgeld)",
-                          style: const TextStyle(color: Colors.black54),
-                        ),
-                    ],
-                    const SizedBox(height: 24),
-                    if (status == 'completed' && !alreadyRated) ...[
-                      const Text(
-                        "Hoe was je rit?",
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(5, (i) {
-                          final starIndex = i + 1;
-                          return IconButton(
-                            iconSize: 36,
-                            icon: Icon(
-                              starIndex <= selectedStars
-                                  ? Icons.star
-                                  : Icons.star_border,
-                              color: Colors.amber,
-                            ),
-                            onPressed: () =>
-                                setState(() => selectedStars = starIndex),
-                          );
-                        }),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: TextField(
-                          controller: commentController,
-                          maxLines: 2,
-                          decoration: const InputDecoration(
-                            hintText: "Opmerking (optioneel)",
-                            border: OutlineInputBorder(),
+          if (status == 'completed' || status == 'cancelled') {
+            final theme = Theme.of(context);
+            final completed = status == 'completed';
+            final alreadyRated = data['rating'] != null;
+            final storedWaitCost = waitCost ?? 0.0;
+
+            final ratingLabels = [
+              'Selecteer een beoordeling',
+              'Zeer slecht',
+              'Matig',
+              'Voldoende',
+              'Goed',
+              'Uitstekend',
+            ];
+
+            return SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 96,
+                          height: 96,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: completed
+                                ? ZizzrColors.success.withValues(alpha: 0.10)
+                                : ZizzrColors.danger.withValues(alpha: 0.10),
+                          ),
+                          child: Icon(
+                            completed
+                                ? Icons.check_circle_outline_rounded
+                                : Icons.cancel_outlined,
+                            size: 56,
+                            color: completed
+                                ? ZizzrColors.success
+                                : ZizzrColors.danger,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        onPressed: selectedStars == 0 || submittingRating
-                            ? null
-                            : () => submitRating(driverId),
-                        child: submittingRating
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Text("Beoordeling versturen"),
+
+                      const SizedBox(height: 20),
+
+                      Text(
+                        completed ? 'Je bent aangekomen!' : 'Rit geannuleerd',
+                        style: theme.textTheme.headlineMedium,
+                        textAlign: TextAlign.center,
                       ),
-                      const SizedBox(height: 20),
+
+                      const SizedBox(height: 8),
+
+                      Text(
+                        completed
+                            ? 'Bedankt dat je met Zizzr hebt gereden.'
+                            : 'Je kunt altijd een nieuwe Zizzr bestellen.',
+                        style: theme.textTheme.bodyMedium,
+                        textAlign: TextAlign.center,
+                      ),
+
+                      const SizedBox(height: 24),
+
+                      if (completed && finalPrice != null) ...[
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: ZizzrColors.background,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: ZizzrColors.border),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                'Totale ritprijs',
+                                style: theme.textTheme.bodySmall,
+                              ),
+
+                              const SizedBox(height: 8),
+
+                              Text(
+                                'SRD ${finalPrice.toStringAsFixed(2)}',
+                                style: theme.textTheme.headlineMedium?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+
+                              const SizedBox(height: 16),
+                              const Divider(),
+                              const SizedBox(height: 12),
+
+                              if (liveDistanceKm != null) ...[
+                                _receiptRow(
+                                  'Gereden afstand',
+                                  '${liveDistanceKm.toStringAsFixed(2)} km',
+                                ),
+                                const SizedBox(height: 12),
+                              ],
+
+                              _receiptRow(
+                                'Ritprijs',
+                                'SRD ${(finalPrice - storedWaitCost).toStringAsFixed(2)}',
+                              ),
+
+                              const SizedBox(height: 12),
+
+                              _receiptRow(
+                                'Wachtgeld',
+                                'SRD ${storedWaitCost.toStringAsFixed(2)}',
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 28),
+                      ],
+
+                      if (completed && !alreadyRated) ...[
+                        Text(
+                          'Hoe was je rit?',
+                          style: theme.textTheme.titleLarge,
+                          textAlign: TextAlign.center,
+                        ),
+
+                        const SizedBox(height: 6),
+
+                        Text(
+                          'Beoordeel je chauffeur',
+                          style: theme.textTheme.bodySmall,
+                          textAlign: TextAlign.center,
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: List.generate(5, (index) {
+                            final star = index + 1;
+
+                            return Flexible(
+                              child: IconButton(
+                                tooltip: '$star sterren',
+                                iconSize: 36,
+                                onPressed: submittingRating
+                                    ? null
+                                    : () {
+                                        setState(() {
+                                          selectedStars = star;
+                                        });
+                                      },
+                                icon: Icon(
+                                  star <= selectedStars
+                                      ? Icons.star_rounded
+                                      : Icons.star_border_rounded,
+                                  color: star <= selectedStars
+                                      ? Colors.amber
+                                      : Colors.grey.shade400,
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+
+                        Text(
+                          ratingLabels[selectedStars],
+                          style: theme.textTheme.bodySmall,
+                          textAlign: TextAlign.center,
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        TextField(
+                          controller: commentController,
+                          enabled: !submittingRating,
+                          maxLines: 3,
+                          maxLength: 500,
+                          decoration: const InputDecoration(
+                            hintText: 'Vertel ons over je rit (optioneel)',
+                          ),
+                        ),
+
+                        const SizedBox(height: 12),
+
+                        ElevatedButton(
+                          onPressed: selectedStars == 0 || submittingRating
+                              ? null
+                              : () => submitRating(driverId),
+                          child: submittingRating
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('Beoordeling versturen'),
+                        ),
+
+                        const SizedBox(height: 12),
+                      ],
+
+                      if (completed && alreadyRated) ...[
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: ZizzrColors.success.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(
+                                Icons.check_circle_rounded,
+                                color: ZizzrColors.success,
+                              ),
+                              SizedBox(width: 12),
+                              Expanded(
+                                child: Text('Bedankt voor je beoordeling!'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                      ],
+
+                      OutlinedButton(
+                        onPressed: submittingRating
+                            ? null
+                            : () => Navigator.popUntil(
+                                context,
+                                (route) => route.isFirst,
+                              ),
+                        child: const Text('Terug naar home'),
+                      ),
                     ],
-                    if (status == 'completed' && alreadyRated) ...[
-                      const Icon(Icons.check, color: Colors.green),
-                      const Text("Bedankt voor je beoordeling!"),
-                      const SizedBox(height: 20),
-                    ],
-                    ElevatedButton(
-                      onPressed: () =>
-                          Navigator.popUntil(context, (route) => route.isFirst),
-                      child: const Text("Terug Home"),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             );
@@ -540,11 +690,9 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                       if (routePoints.isNotEmpty)
                         Polyline(
                           points: routePoints,
-                          strokeWidth: 4,
+                          strokeWidth: 5,
                           // Blauw = naar pickup, groen = naar bestemming
-                          color: status == 'started'
-                              ? Colors.green
-                              : Colors.blue,
+                          color: ZizzrColors.primary,
                         ),
                     ],
                   ),
@@ -591,36 +739,14 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                 top: 16,
                 left: 16,
                 right: 16,
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.95),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: statusColor(status), width: 2),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.circle, color: statusColor(status), size: 12),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          message(status),
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                child: ZizzrRideStatus(status: status, isWaiting: isWaiting),
               ),
 
               // Wachttijd-stopwatch: zichtbaar bij aankomst-wacht én bij
               // een tussenstop tijdens de rit
               if (isWaiting && status != 'completed' && status != 'cancelled')
                 Positioned(
-                  top: 76,
+                  top: 112,
                   left: 16,
                   right: 16,
                   child: Container(
@@ -677,7 +803,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
               // Live meter tijdens de rit
               if (status == 'started' && liveDistanceKm != null)
                 Positioned(
-                  top: isWaiting ? 132 : 76,
+                  top: isWaiting ? 168 : 112,
                   left: 16,
                   right: 16,
                   child: Container(
@@ -713,80 +839,17 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                 ),
 
               // Chauffeur-info onderaan
-if (driverId != null)
-  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 16,
-                    child: Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.95),
-                        borderRadius: BorderRadius.circular(12),
-                        boxShadow: const [
-                          BoxShadow(color: Colors.black26, blurRadius: 6),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          const CircleAvatar(
-                            radius: 24,
-                            child: Icon(Icons.person),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  driver['name'] ?? 'Chauffeur',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                                if (avgRating != null)
-                                  Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.star,
-                                        size: 14,
-                                        color: Colors.amber,
-                                      ),
-                                      const SizedBox(width: 2),
-                                      Text(
-                                        "${avgRating.toStringAsFixed(1)} ($ratingCount)",
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.black54,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                Text(
-                                  "${driver['vehicle'] ?? ''}"
-                                  "${driver['plateNumber'] != null ? ' • ${driver['plateNumber']}' : ''}",
-                                  style: const TextStyle(color: Colors.black54),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (driver['phone'] is String &&
-                              (driver['phone'] as String).isNotEmpty)
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                const Icon(Icons.phone, size: 18),
-                                Text(
-                                  driver['phone'],
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
+              if (driverId != null)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 16,
+                  child: ZizzrDriverCard(
+                    driver: driver,
+                    averageRating: avgRating,
+                    ratingCount: ratingCount,
                   ),
+                ),
             ],
           );
         },

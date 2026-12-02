@@ -70,7 +70,6 @@ void main() async {
       9099,
       automaticHostMapping: false,
     );
-    
 
     // Cloud Firestore Emulator.
     FirebaseFirestore.instance.useFirestoreEmulator(
@@ -79,8 +78,8 @@ void main() async {
       automaticHostMapping: false,
     );
     FirebaseFirestore.instance.settings = const Settings(
-  persistenceEnabled: false,
-);
+      persistenceEnabled: false,
+    );
 
     // Cloud Functions Emulator.
     FirebaseFunctions.instanceFor(
@@ -106,7 +105,7 @@ void main() async {
     // Pushnotificaties alleen in productiemodus initialiseren.
     //await NotificationService().init();
   }
-    // Houd de Crashlytics-gebruikersidentificatie centraal bij.
+  // Houd de Crashlytics-gebruikersidentificatie centraal bij.
   // Tijdens emulatortests wordt deze listener niet gestart.
   if (!useFirebaseEmulators) {
     FirebaseAuth.instance.authStateChanges().listen((user) {
@@ -119,18 +118,18 @@ void main() async {
 
   runApp(const MyApp());
 
-//   runApp(const MyApp());
+  //   runApp(const MyApp());
 
-// if (useFirebaseEmulators) {
-//   FirebaseAuth.instance.authStateChanges().listen((user) async {
-//     if (user == null) return;
+  // if (useFirebaseEmulators) {
+  //   FirebaseAuth.instance.authStateChanges().listen((user) async {
+  //     if (user == null) return;
 
-//     try {
-//       final uid = await ZizzrApiService.getAuthenticatedUserId();
-//       debugPrint('ZIZZR API AUTH SUCCESS: $uid');
-//     } catch (e) {
-//       debugPrint('ZIZZR API AUTH FAILED: $e');
-//     }
-//   });
-// }
+  //     try {
+  //       final uid = await ZizzrApiService.getAuthenticatedUserId();
+  //       debugPrint('ZIZZR API AUTH SUCCESS: $uid');
+  //     } catch (e) {
+  //       debugPrint('ZIZZR API AUTH FAILED: $e');
+  //     }
+  //   });
+  // }
 }
