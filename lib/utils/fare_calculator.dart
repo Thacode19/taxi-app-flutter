@@ -1,35 +1,135 @@
-/// Centrale plek voor alle prijsberekening, zodat de schatting bij het
-/// zoeken, de live meter tijdens de rit, en de uiteindelijke afrekening
-/// altijd dezelfde formule gebruiken.
-class FareCalculator {
-  static const double baseFare = 3.0;
-  static const double perKm = 20.0;
-  static const double minimumFare = 50.0;
+class RidePricing {
+  final String tariff;
+  final double baseFare;
+  final double perKm;
+  final double minimumFare;
+  final int freeWaitMinutes;
+  final double perMinuteWaitRate;
 
-  // Wachttijd: gratis tot [freeWaitMinutes], daarna [perMinuteWaitRate]
-  // per minuut. Telt vanaf het moment dat de chauffeur is gearriveerd
-  // tot het moment dat de rit daadwerkelijk start.
-  static const int freeWaitMinutes = 2;
-  static const double perMinuteWaitRate = 5.0;
+  const RidePricing({
+    required this.tariff,
+    required this.baseFare,
+    required this.perKm,
+    required this.minimumFare,
+    required this.freeWaitMinutes,
+    required this.perMinuteWaitRate,
+  });
 
-  /// Schatting op basis van de geplande route-afstand (bij het zoeken/
-  /// bestellen, vóór de rit is gestart).
-  static double estimateFare(double distanceKm) {
-    double price = baseFare + (perKm * distanceKm);
-    if (price < minimumFare) price = minimumFare;
-    return price;
+  static const legacy = RidePricing(
+    tariff: 'legacy',
+    baseFare: 3,
+    perKm: 20,
+    minimumFare: 50,
+    freeWaitMinutes: 2,
+    perMinuteWaitRate: 5,
+  );
+
+  static const day = RidePricing(
+    tariff: 'day',
+    baseFare: 15,
+    perKm: 22,
+    minimumFare: 40,
+    freeWaitMinutes: 3,
+    perMinuteWaitRate: 5,
+  );
+
+  static const night = RidePricing(
+    tariff: 'night',
+    baseFare: 20,
+    perKm: 25,
+    minimumFare: 50,
+    freeWaitMinutes: 3,
+    perMinuteWaitRate: 5,
+  );
+
+  static RidePricing current({DateTime? now}) {
+    final surinameTime = (now ?? DateTime.now())
+        .toUtc()
+        .subtract(const Duration(hours: 3));
+
+    return surinameTime.hour >= 6 &&
+            surinameTime.hour < 20
+        ? day
+        : night;
   }
 
-  /// Live tarief tijdens de rit, op basis van de daadwerkelijk afgelegde
-  /// GPS-afstand sinds het starten van de rit.
-  static double liveFare(double distanceKm) => estimateFare(distanceKm);
+  factory RidePricing.fromRide(
+    Map<String, dynamic> ride,
+  ) {
+    final pricing = ride['pricing'];
 
-  /// Wachtgeld op basis van hoelang de chauffeur op de passagier heeft
-  /// moeten wachten na aankomst. Retourneert 0 binnen de gratis periode.
-  static double calculateWaitCost(Duration waitDuration) {
-    final waitMinutes = waitDuration.inSeconds / 60.0;
-    final chargeableMinutes = waitMinutes - freeWaitMinutes;
+    if (pricing is! Map) {
+      return legacy;
+    }
+
+    return RidePricing(
+      tariff: pricing['tariff'] as String,
+      baseFare:
+          (pricing['baseFare'] as num).toDouble(),
+      perKm:
+          (pricing['perKm'] as num).toDouble(),
+      minimumFare:
+          (pricing['minimumFare'] as num).toDouble(),
+      freeWaitMinutes:
+          (pricing['freeWaitMinutes'] as num).toInt(),
+      perMinuteWaitRate:
+          (pricing['perMinuteWaitRate'] as num)
+              .toDouble(),
+    );
+  }
+
+  String get label {
+    switch (tariff) {
+      case 'day':
+        return 'Dagtarief';
+      case 'night':
+        return 'Nachttarief';
+      default:
+        return 'Standaardtarief';
+    }
+  }
+}
+
+class FareCalculator {
+  static double estimateFare(
+    double distanceKm, {
+    RidePricing? pricing,
+  }) {
+    final rate = pricing ?? RidePricing.current();
+
+    final price =
+        rate.baseFare + rate.perKm * distanceKm;
+
+    return price < rate.minimumFare
+        ? rate.minimumFare
+        : price;
+  }
+
+  static double liveFare(
+    double distanceKm, {
+    RidePricing? pricing,
+  }) {
+    return estimateFare(
+      distanceKm,
+      pricing: pricing,
+    );
+  }
+
+  static double calculateWaitCost(
+    Duration waitDuration, {
+    RidePricing? pricing,
+  }) {
+    final rate = pricing ?? RidePricing.current();
+
+    final waitMinutes =
+        waitDuration.inSeconds / 60.0;
+
+    final chargeableMinutes =
+        waitMinutes - rate.freeWaitMinutes;
+
     if (chargeableMinutes <= 0) return 0;
-    return chargeableMinutes * perMinuteWaitRate;
+
+    return chargeableMinutes *
+        rate.perMinuteWaitRate;
   }
 }

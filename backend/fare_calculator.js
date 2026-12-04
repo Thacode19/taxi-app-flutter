@@ -1,62 +1,106 @@
-
 "use strict";
 
-const BASE_FARE = 3.0;
-const PER_KM = 20.0;
-const MINIMUM_FARE = 50.0;
+const LEGACY_PRICING = Object.freeze({
+  version: 1,
+  tariff: "legacy",
+  baseFare: 3,
+  perKm: 20,
+  minimumFare: 50,
+  freeWaitMinutes: 2,
+  perMinuteWaitRate: 5,
+});
 
-const FREE_WAIT_MINUTES = 2;
-const WAIT_RATE_PER_MINUTE = 5.0;
+const DAY_PRICING = Object.freeze({
+  version: 2,
+  tariff: "day",
+  baseFare: 15,
+  perKm: 22,
+  minimumFare: 40,
+  freeWaitMinutes: 3,
+  perMinuteWaitRate: 5,
+});
 
-/**
- * Berekent de ritprijs op basis van de afstand.
- * @param {number} distanceKm Afstand in kilometers.
- * @return {number} Ritprijs in SRD.
- */
-function calculateTripFare(distanceKm) {
+const NIGHT_PRICING = Object.freeze({
+  version: 2,
+  tariff: "night",
+  baseFare: 20,
+  perKm: 25,
+  minimumFare: 50,
+  freeWaitMinutes: 3,
+  perMinuteWaitRate: 5,
+});
+
+function getCurrentPricing(date = new Date()) {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "America/Paramaribo",
+      hour: "2-digit",
+      hourCycle: "h23",
+    }).format(date)
+  );
+
+  return hour >= 6 && hour < 20
+    ? DAY_PRICING
+    : NIGHT_PRICING;
+}
+
+function getRidePricing(ride) {
+  return ride.pricing ?? LEGACY_PRICING;
+}
+
+function roundMoney(amount) {
+  return Math.round(
+    (amount + Number.EPSILON) * 100
+  ) / 100;
+}
+
+function calculateTripFare(
+  distanceKm,
+  pricing = LEGACY_PRICING
+) {
   if (!Number.isFinite(distanceKm) || distanceKm < 0) {
     throw new Error("Ongeldige ritafstand");
   }
 
   return Math.max(
-      MINIMUM_FARE,
-      BASE_FARE + PER_KM * distanceKm,
+    pricing.minimumFare,
+    pricing.baseFare + pricing.perKm * distanceKm
   );
 }
 
-/**
- * Berekent het wachtgeld na de gratis wachtperiode.
- * @param {number} waitSeconds Totale wachttijd in seconden.
- * @return {number} Wachtgeld in SRD.
- */
-function calculateWaitCost(waitSeconds) {
+function calculateWaitCost(
+  waitSeconds,
+  pricing = LEGACY_PRICING
+) {
   if (!Number.isFinite(waitSeconds) || waitSeconds < 0) {
     throw new Error("Ongeldige wachttijd");
   }
 
-  const waitMinutes = waitSeconds / 60;
   const chargeableMinutes = Math.max(
-      0,
-      waitMinutes - FREE_WAIT_MINUTES,
+    0,
+    waitSeconds / 60 - pricing.freeWaitMinutes
   );
 
-  return chargeableMinutes * WAIT_RATE_PER_MINUTE;
+  return chargeableMinutes * pricing.perMinuteWaitRate;
 }
 
-/**
- * Berekent de totale ritprijs inclusief wachtgeld.
- * @param {number} distanceKm Afstand in kilometers.
- * @param {number} waitSeconds Totale wachttijd in seconden.
- * @return {number} Totale ritprijs in SRD.
- */
-function calculateFinalFare(distanceKm, waitSeconds) {
-  const tripFare = calculateTripFare(distanceKm);
-  const waitCost = calculateWaitCost(waitSeconds);
-
-  return Math.round((tripFare + waitCost + Number.EPSILON) * 100) / 100;
+function calculateFinalFare(
+  distanceKm,
+  waitSeconds,
+  pricing = LEGACY_PRICING
+) {
+  return roundMoney(
+    calculateTripFare(distanceKm, pricing) +
+    calculateWaitCost(waitSeconds, pricing)
+  );
 }
 
 module.exports = {
+  LEGACY_PRICING,
+  DAY_PRICING,
+  NIGHT_PRICING,
+  getCurrentPricing,
+  getRidePricing,
   calculateTripFare,
   calculateWaitCost,
   calculateFinalFare,

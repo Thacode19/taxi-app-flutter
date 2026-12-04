@@ -10,6 +10,8 @@ const {
   calculateTripFare,
   calculateFinalFare,
   calculateWaitCost,
+  getCurrentPricing,
+  getRidePricing,
 } = require("../fare_calculator");
 
 const { validateGpsMovement } = require("../gps_calculator");
@@ -139,9 +141,9 @@ driver.isActive !== true
         throw new RideError(409, "Ongeldige afstand of wachttijd.");
       }
       const participants = await getRideParticipants(tx, ride);
-      const finalFare = calculateFinalFare(distanceKm, waitSeconds);
+      const finalFare = calculateFinalFare(distanceKm, waitSeconds, getRidePricing(ride));
       const waitCost =
-  Math.round(calculateWaitCost(waitSeconds) * 100) / 100;
+  Math.round(calculateWaitCost(waitSeconds, getRidePricing(ride)) * 100) / 100;
 
       tx.update(rideRef, {
         status: "completed",
@@ -987,7 +989,7 @@ router.post("/cancel", requireAuth, async (req, res) => {
         currentWaitStartedAt: null,
         totalWaitSeconds,
         accruedWaitCost:
-          Math.round(calculateWaitCost(totalWaitSeconds) * 100) / 100,
+          Math.round(calculateWaitCost(totalWaitSeconds, getRidePricing(ride)) * 100) / 100,
         cancellationFee: 0,
         lastGpsPoint: FieldValue.delete(),
       });
@@ -1063,8 +1065,34 @@ router.post("/create", requireAuth, async (req, res) => {
         throw new RideError(503, "Routeberekening tijdelijk niet beschikbaar.");
       }
   
+      const pricing = getCurrentPricing();
       const price =
-        Math.round(calculateTripFare(distanceKm) * 100) / 100;
+        Math.round(calculateTripFare(distanceKm, pricing) * 100) / 100;
+
+      if (req.body.quoteOnly === true) {
+        return res.json({
+          success: true,
+          quoteOnly: true,
+          distanceKm,
+          price,
+          pricing,
+        });
+      }
+
+      if (
+        req.body.expectedPricing !== undefined ||
+        req.body.expectedPrice !== undefined
+      ) {
+        if (
+          req.body.expectedPricing !== pricing.tariff ||
+          req.body.expectedPrice !== price
+        ) {
+          throw new RideError(
+            409,
+            "De geschatte ritprijs is gewijzigd. Vraag opnieuw een prijs op."
+          );
+        }
+      }
   
       const rideRef = db.collection("rides").doc();
   
@@ -1108,6 +1136,7 @@ router.post("/create", requireAuth, async (req, res) => {
   
           distanceKm,
           price,
+          pricing,
           createdAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         });
@@ -1123,6 +1152,7 @@ router.post("/create", requireAuth, async (req, res) => {
           status: "searching",
           distanceKm,
           price,
+          pricing,
         };
       });
   
@@ -1350,7 +1380,7 @@ router.post("/passenger-cancel", requireAuth, async (req, res) => {
   
         const accruedWaitCost =
           Math.round(
-            calculateWaitCost(totalWaitSeconds) * 100
+            calculateWaitCost(totalWaitSeconds, getRidePricing(ride)) * 100
           ) / 100;
   
         tx.update(rideRef, {

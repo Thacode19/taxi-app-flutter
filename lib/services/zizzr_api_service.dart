@@ -138,6 +138,9 @@ class ZizzrApiService {
     required double pickupLongitude,
     required double destinationLatitude,
     required double destinationLongitude,
+    bool quoteOnly = false,
+    String? expectedPricing,
+    double? expectedPrice,
   }) async {
     return post('/api/rides/create', {
       'pickup': {'latitude': pickupLatitude, 'longitude': pickupLongitude},
@@ -145,6 +148,9 @@ class ZizzrApiService {
         'latitude': destinationLatitude,
         'longitude': destinationLongitude,
       },
+      if (quoteOnly) 'quoteOnly': true,
+      'expectedPricing': ?expectedPricing,
+      'expectedPrice': ?expectedPrice,
     });
   }
 

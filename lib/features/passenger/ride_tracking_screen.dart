@@ -378,12 +378,15 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
 
             liveWaitSeconds += elapsedSeconds < 0 ? 0 : elapsedSeconds;
           }
+          final pricing = RidePricing.fromRide(data);
           final liveWaitCost = FareCalculator.calculateWaitCost(
             Duration(seconds: liveWaitSeconds.round()),
+            pricing: pricing,
           );
           final liveFare = liveDistanceKm == null
               ? null
-              : FareCalculator.liveFare(liveDistanceKm) + liveWaitCost;
+              : FareCalculator.liveFare(liveDistanceKm, pricing: pricing) +
+                    liveWaitCost;
           // ===============================
           // COMPLETED / CANCELLED
           // ===============================

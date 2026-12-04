@@ -696,11 +696,14 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                   .clamp(0, 2147483647)
                   .toDouble();
             }
+            final pricing = RidePricing.fromRide(data);
             final liveWaitCost = FareCalculator.calculateWaitCost(
               Duration(seconds: liveWaitSeconds.round()),
+              pricing: pricing,
             );
             final liveFare =
-                FareCalculator.liveFare(liveDistanceKm) + liveWaitCost;
+                FareCalculator.liveFare(liveDistanceKm, pricing: pricing) +
+                liveWaitCost;
 
             final canCancel = status == 'accepted' || status == 'arrived';
 

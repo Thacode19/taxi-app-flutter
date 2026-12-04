@@ -277,7 +277,7 @@ async function main() {
 
     const expectedPrice =
       Math.round(
-        calculateTripFare(secondRide.distanceKm) * 100
+        calculateTripFare(secondRide.distanceKm, secondRide.pricing) * 100
       ) / 100;
 
     assert.ok(secondRide.distanceKm > 0.01);
@@ -410,12 +410,19 @@ async function main() {
     // TEST 15: Definitieve prijs en inkomsten.
     const completed = await getRide(secondRideId);
 
-    assert.equal(completed.finalPrice, 108);
-    assert.equal(completed.waitCost, 5);
+    assert.ok(["day", "night"].includes(secondRide.pricing.tariff));
+    assert.equal(secondRide.pricing.version, 2);
+    assert.deepEqual(completed.pricing, secondRide.pricing);
+
+    const expectedFinalFare =
+      secondRide.pricing.tariff === "day" ? 125 : 145;
+
+    assert.equal(completed.finalPrice, expectedFinalFare);
+    assert.equal(completed.waitCost, 0);
 
     assert.equal(
       (await getUser(winner)).earnings,
-      108
+      expectedFinalFare
     );
 
     pass("Definitieve prijs, wachtgeld en inkomsten correct.");

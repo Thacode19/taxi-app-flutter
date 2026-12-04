@@ -259,12 +259,89 @@ class _MapScreenState extends State<MapScreen> {
         if (user == null) return;
       }
 
-      final result = await ZizzrApiService.createRide(
+      final quote = await ZizzrApiService.createRide(
         pickupLatitude: pickup.latitude,
         pickupLongitude: pickup.longitude,
         destinationLatitude: destination.latitude,
         destinationLongitude: destination.longitude,
+        quoteOnly: true,
       );
+
+      if (!mounted) return;
+
+      Map<String, dynamic> result = quote;
+
+      if (quote['existing'] != true) {
+        final pricing = RidePricing.fromRide(quote);
+        final price = (quote['price'] as num).toDouble();
+        final distanceKm = (quote['distanceKm'] as num).toDouble();
+
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            scrollable: true,
+            title: const Text('Bevestig je rit'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(pricing.label),
+                const SizedBox(height: 8),
+                Text(
+                  'SRD ${price.toStringAsFixed(2)}',
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text('Afstand: ${distanceKm.toStringAsFixed(2)} km'),
+                Text('Startprijs: SRD ${pricing.baseFare.toStringAsFixed(2)}'),
+                Text('Per km: SRD ${pricing.perKm.toStringAsFixed(2)}'),
+                Text(
+                  'Minimumprijs: SRD ${pricing.minimumFare.toStringAsFixed(2)}',
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Eerste ${pricing.freeWaitMinutes} minuten '
+                  'wachten gratis.',
+                ),
+                Text(
+                  'Daarna SRD '
+                  '${pricing.perMinuteWaitRate.toStringAsFixed(2)}/min.',
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Dit is een geschatte prijs. '
+                  'De definitieve prijs wordt berekend op basis '
+                  'van de gereden afstand en wachttijd.',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Annuleren'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Bevestigen'),
+              ),
+            ],
+          ),
+        );
+
+        if (!mounted || confirmed != true) return;
+
+        result = await ZizzrApiService.createRide(
+          pickupLatitude: pickup.latitude,
+          pickupLongitude: pickup.longitude,
+          destinationLatitude: destination.latitude,
+          destinationLongitude: destination.longitude,
+          expectedPricing: pricing.tariff,
+          expectedPrice: price,
+        );
+      }
 
       if (!mounted) return;
 
@@ -371,8 +448,9 @@ class _MapScreenState extends State<MapScreen> {
         routeDuration != null &&
         routePoints.isNotEmpty;
 
+    final pricing = RidePricing.current();
     final estimatedFare = hasRoute
-        ? FareCalculator.estimateFare(routeDistance! / 1000)
+        ? FareCalculator.estimateFare(routeDistance! / 1000, pricing: pricing)
         : 0.0;
 
     return Scaffold(
@@ -784,7 +862,9 @@ class _MapScreenState extends State<MapScreen> {
                                   Text(
                                     '${(routeDistance! / 1000).toStringAsFixed(2)} km'
                                     ' · '
-                                    '${(routeDuration! / 60).ceil()} min',
+                                    '${(routeDuration! / 60).ceil()} min\n'
+                                    '${pricing.label} · SRD ${pricing.perKm.toStringAsFixed(0)}/km\n'
+                                    '${pricing.freeWaitMinutes} min gratis wachten',
                                     style: theme.textTheme.bodySmall,
                                   ),
                                 ],
