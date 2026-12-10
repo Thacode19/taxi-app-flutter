@@ -195,7 +195,16 @@ async function main() {
   await assertNoRide();
 
   pass("Bevestiging zonder tarief geweigerd.");
+// Reject orders without any price confirmation.
+const missingConfirmation = await post({
+  ...route,
+});
 
+assert.equal(missingConfirmation.status, 409);
+
+await assertNoRide();
+
+pass("Bestelling zonder prijsbevestiging geweigerd.");
   // Test 8: Ignore client-controlled pricing.
   const fakePricing = await post({
     ...route,
@@ -291,7 +300,7 @@ async function main() {
 
   pass("Bestaande rit voorkomt dubbele bestelling.");
 
-  console.log(`\nSUCCESS: ${passed}/12 tests geslaagd.`);
+  console.log(`\nSUCCESS: ${passed}/13 tests geslaagd.`);
 }
 
 async function cleanup() {

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+import 'dart:async';
 
 class ZizzrApiException implements Exception {
   final int statusCode;
@@ -30,39 +31,104 @@ class ZizzrApiService {
       throw ZizzrApiException(401, 'Je moet ingelogd zijn.');
     }
 
-    final token = await user.getIdToken(true);
+    final isCreate = path == '/api/rides/create';
+    final isQuote = isCreate && data['quoteOnly'] == true;
+    final isLocation = path == '/api/rides/location';
 
-    final response = await http
-        .post(
-          Uri.parse('$_baseUrl$path'),
-          headers: {
-            'Authorization': 'Bearer $token',
-            'Content-Type': 'application/json',
-          },
-          body: jsonEncode(data),
-        )
-        .timeout(const Duration(seconds: 20));
+    final timeout = isCreate
+        ? const Duration(seconds: 120)
+        : isLocation
+        ? const Duration(seconds: 10)
+        : const Duration(seconds: 30);
 
-    Map<String, dynamic> result;
+    final maxAttempts = isQuote ? 2 : 1;
 
-    try {
-      final decoded = jsonDecode(response.body);
-      result = decoded is Map<String, dynamic> ? decoded : <String, dynamic>{};
-    } on FormatException {
-      throw ZizzrApiException(
-        response.statusCode,
-        'Ongeldig antwoord van de server.',
-      );
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        final token = await user.getIdToken();
+
+        if (token == null || token.isEmpty) {
+          throw ZizzrApiException(
+            401,
+            'Je sessie is verlopen. Log opnieuw in.',
+          );
+        }
+
+        final response = await http
+            .post(
+              Uri.parse('$_baseUrl$path'),
+              headers: {
+                'Authorization': 'Bearer $token',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode(data),
+            )
+            .timeout(timeout);
+
+        if (isQuote &&
+            attempt < maxAttempts &&
+            [502, 503, 504].contains(response.statusCode)) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          continue;
+        }
+
+        Map<String, dynamic> result;
+
+        try {
+          final decoded = jsonDecode(response.body);
+
+          if (decoded is! Map<String, dynamic>) {
+            throw const FormatException('Ongeldig JSON-object');
+          }
+
+          result = decoded;
+        } on FormatException {
+          throw ZizzrApiException(
+            response.statusCode,
+            'De server is tijdelijk niet beschikbaar.',
+          );
+        }
+
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw ZizzrApiException(
+            response.statusCode,
+            result['error']?.toString() ?? 'Er is iets misgegaan.',
+          );
+        }
+
+        return result;
+      } on TimeoutException {
+        if (attempt < maxAttempts) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          continue;
+        }
+
+        throw ZizzrApiException(
+          408,
+          isCreate && !isQuote
+              ? 'Geen bevestiging ontvangen. Controleer eerst '
+                    'of je rit al is aangemaakt.'
+              : 'De server reageert langzaam. '
+                    'Probeer het opnieuw.',
+        );
+      } on http.ClientException {
+        if (attempt < maxAttempts) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          continue;
+        }
+
+        throw ZizzrApiException(
+          503,
+          isCreate && !isQuote
+              ? 'Verbinding verbroken. Controleer eerst '
+                    'of je rit al is aangemaakt.'
+              : 'Verbinding met Zizzr mislukt. '
+                    'Controleer je internetverbinding.',
+        );
+      }
     }
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ZizzrApiException(
-        response.statusCode,
-        result['error']?.toString() ?? 'Er is iets misgegaan.',
-      );
-    }
-
-    return result;
+    throw ZizzrApiException(503, 'Zizzr is tijdelijk niet beschikbaar.');
   }
 
   static Future<String> getAuthenticatedUserId() async {
@@ -79,7 +145,7 @@ class ZizzrApiService {
           Uri.parse('$_baseUrl/api/me'),
           headers: {'Authorization': 'Bearer $token'},
         )
-        .timeout(const Duration(seconds: 20));
+        .timeout(const Duration(seconds: 120));
 
     if (response.statusCode != 200) {
       throw ZizzrApiException(

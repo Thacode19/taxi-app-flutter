@@ -60,6 +60,7 @@ class _MapScreenState extends State<MapScreen> {
   List<SearchResult> results = [];
   bool isSearching = false;
   bool isOrdering = false;
+  String orderingMessage = 'Prijs ophalen...';
 
   String? errorMessage;
   Timer? debounce;
@@ -75,9 +76,10 @@ class _MapScreenState extends State<MapScreen> {
   /// direct daarheen sturen in plaats van het zoekscherm te tonen. Dit
   /// vangt precies het scenario op waarbij de app was afgesloten terwijl
   /// een rit al geaccepteerd/gearriveerd/onderweg was.
-  Future<void> _checkActiveRide() async {
+  Future<bool> _checkActiveRide({bool recovery = false}) async {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+
+    if (user == null) return false;
 
     try {
       final existingRide = await FirebaseFirestore.instance
@@ -88,25 +90,41 @@ class _MapScreenState extends State<MapScreen> {
             whereIn: ['searching', 'accepted', 'arrived', 'started'],
           )
           .limit(1)
-          .get();
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 10));
 
-      if (!mounted) return;
+      if (!mounted) return false;
 
-      if (existingRide.docs.isNotEmpty) {
-        final rideId = existingRide.docs.first.id;
-        final existingStatus = existingRide.docs.first.data()['status'];
+      if (FirebaseAuth.instance.currentUser?.uid != user.uid) {
+        return false;
+      }
 
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => existingStatus == 'searching'
-                ? WaitingScreen(rideId: rideId)
-                : RideTrackingScreen(rideId: rideId),
-          ),
+      if (!recovery && isOrdering) return false;
+
+      if (existingRide.docs.isEmpty) return false;
+
+      final rideId = existingRide.docs.first.id;
+      final existingStatus = existingRide.docs.first.data()['status'];
+
+      if (recovery) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Je actieve rit is hersteld.')),
         );
       }
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => existingStatus == 'searching'
+              ? WaitingScreen(rideId: rideId)
+              : RideTrackingScreen(rideId: rideId),
+        ),
+      );
+
+      return true;
     } catch (e) {
-      debugPrint("Check active ride error: $e");
+      debugPrint('Check active ride error: $e');
+      return false;
     }
   }
 
@@ -240,8 +258,12 @@ class _MapScreenState extends State<MapScreen> {
 
     final pickup = currentLocation!;
     final destination = searchedLocation!;
+    bool confirmationSent = false;
 
-    setState(() => isOrdering = true);
+    setState(() {
+      isOrdering = true;
+      orderingMessage = 'Prijs ophalen...';
+    });
 
     try {
       User? user = FirebaseAuth.instance.currentUser;
@@ -333,6 +355,11 @@ class _MapScreenState extends State<MapScreen> {
 
         if (!mounted || confirmed != true) return;
 
+        setState(() {
+          orderingMessage = 'Taxi bestellen...';
+        });
+
+        confirmationSent = true;
         result = await ZizzrApiService.createRide(
           pickupLatitude: pickup.latitude,
           pickupLongitude: pickup.longitude,
@@ -365,6 +392,32 @@ class _MapScreenState extends State<MapScreen> {
     } on ZizzrApiException catch (e) {
       if (!mounted) return;
 
+      final uncertainResult =
+          e.statusCode == 408 ||
+          e.statusCode >= 500 ||
+          (e.statusCode >= 200 && e.statusCode < 300);
+
+      if (confirmationSent && uncertainResult) {
+        setState(() {
+          orderingMessage = 'Rit controleren...';
+        });
+
+        final recovered = await _checkActiveRide(recovery: true);
+
+        if (!mounted || recovered) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Geen ritbevestiging ontvangen. '
+              'Controleer je verbinding en probeer opnieuw.',
+            ),
+          ),
+        );
+
+        return;
+      }
+
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(e.message)));
@@ -373,9 +426,24 @@ class _MapScreenState extends State<MapScreen> {
 
       if (!mounted) return;
 
+      if (confirmationSent) {
+        setState(() {
+          orderingMessage = 'Rit controleren...';
+        });
+
+        final recovered = await _checkActiveRide(recovery: true);
+
+        if (!mounted || recovered) return;
+      }
+
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Taxi bestellen mislukt. Probeer opnieuw.'),
+        SnackBar(
+          content: Text(
+            confirmationSent
+                ? 'Geen ritbevestiging ontvangen. '
+                      'Controleer je verbinding en probeer opnieuw.'
+                : 'Prijs ophalen mislukt. Probeer opnieuw.',
+          ),
         ),
       );
     } finally {
@@ -906,25 +974,31 @@ class _MapScreenState extends State<MapScreen> {
                       child: ElevatedButton(
                         onPressed: hasRoute && !isOrdering ? orderTaxi : null,
                         child: isOrdering
-                            ? const SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Flexible(child: Text(orderingMessage)),
+                                ],
                               )
                             : const Text('Bestel een Zizzr'),
                       ),
                     ),
 
-                    if (hasRoute) ...[
+                    if (isOrdering) ...[
                       const SizedBox(height: 10),
-                      Center(
-                        child: Text(
-                          'Geschatte prijs, excl. eventuele wachttijd',
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodySmall,
-                        ),
+                      const Text(
+                        'Even geduld. Verbinding maken met Zizzr '
+                        'kan soms iets langer duren.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12),
                       ),
                     ],
                   ],

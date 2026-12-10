@@ -162,9 +162,22 @@ async function main() {
     );
 
     // TEST 1: Twee gelijktijdige ritbestellingen.
+    const firstQuote = await post(passenger, "create", {
+      ...route,
+      quoteOnly: true,
+    });
+
+    expectSuccess(firstQuote);
+
+    const confirmedRoute = {
+      ...route,
+      expectedPricing: firstQuote.body.pricing.tariff,
+      expectedPrice: firstQuote.body.price,
+    };
+
     const orders = await Promise.all([
-      post(passenger, "create", route),
-      post(passenger, "create", route),
+      post(passenger, "create", confirmedRoute),
+      post(passenger, "create", confirmedRoute),
     ]);
 
     orders.forEach(expectSuccess);
@@ -258,11 +271,26 @@ async function main() {
     pass("Alleen de toegewezen chauffeur krijgt een actieve rit.");
 
     // TEST 7: Prijsmanipulatie.
+    const secondQuote = await post(
+      passenger2,
+      "create",
+      {
+        ...route,
+        quoteOnly: true,
+      }
+    );
+
+    expectSuccess(secondQuote);
+
     const secondOrder = await post(
       passenger2,
       "create",
       {
         ...route,
+        expectedPricing: secondQuote.body.pricing.tariff,
+        expectedPrice: secondQuote.body.price,
+
+        // Bewust gemanipuleerde clientgegevens.
         price: 1,
         distanceKm: 0.01,
         finalPrice: 1,
