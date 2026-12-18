@@ -111,8 +111,17 @@ allow update: if isOwner(userId) &&
       'lastActive'
     ]) &&
 
-  request.resource.data.name is string &&
-  request.resource.data.phone is string &&
+  (
+  !request.resource.data.diff(resource.data)
+    .affectedKeys().hasAny(['name']) ||
+  request.resource.data.get('name', null) is string
+) &&
+
+(
+  !request.resource.data.diff(resource.data)
+    .affectedKeys().hasAny(['phone']) ||
+  request.resource.data.get('phone', null) is string
+) &&
 
   (
     !request.resource.data.diff(resource.data)

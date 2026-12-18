@@ -43,7 +43,10 @@ class _LoginScreenState extends State<LoginScreen> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(result)));
+      return;
     }
+
+    Navigator.popUntil(context, (route) => route.isFirst);
   }
 
   @override

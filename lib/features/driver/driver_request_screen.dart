@@ -1,15 +1,14 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:http/http.dart' as http;
 import '../../services/notification_service.dart';
 import 'driver_ride_control.dart';
 import 'ride_detail_screen.dart';
 import 'driver_history.dart';
 import '../../core/theme/zizzr_theme.dart';
 import '../../core/widgets/zizzr_wordmark.dart';
+import '../../services/zizzr_map_service.dart';
 
 class DriverRequestScreen extends StatefulWidget {
   final String driverId;
@@ -79,43 +78,34 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
     }
 
     try {
-      final url = Uri.https('nominatim.openstreetmap.org', '/reverse', {
-        'lat': '$lat',
-        'lon': '$lng',
-        'format': 'json',
-      });
-
-      final response = await http.get(
-        url,
-        headers: {'User-Agent': 'flutter_app'},
+      final data = await ZizzrMapService.reverseAddress(
+        latitude: lat,
+        longitude: lng,
       );
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
+      final address = data['address'];
+      String readable = '';
 
-        final address = data['address'];
-        String readable = '';
+      if (address != null) {
+        final road =
+            address['road'] ?? address['pedestrian'] ?? address['suburb'] ?? '';
 
-        if (address != null) {
-          final road =
-              address['road'] ??
-              address['pedestrian'] ??
-              address['suburb'] ??
-              '';
-          final house = address['house_number'] ?? '';
-          readable = house.isNotEmpty ? '$road $house' : road;
-        }
+        final house = address['house_number'] ?? '';
 
-        if (readable.isEmpty) {
-          readable = data['display_name'] ?? 'Onbekend adres';
-          if (readable.length > 50) {
-            readable = '${readable.substring(0, 50)}...';
-          }
-        }
-
-        _addressCache[key] = readable;
-        return readable;
+        readable = house.isNotEmpty ? '$road $house' : road;
       }
+
+      if (readable.isEmpty) {
+        readable = data['display_name'] ?? 'Onbekend adres';
+
+        if (readable.length > 50) {
+          readable = '${readable.substring(0, 50)}...';
+        }
+      }
+
+      _addressCache[key] = readable;
+
+      return readable;
     } catch (e) {
       debugPrint('Reverse geocode error: $e');
     }
@@ -134,10 +124,22 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
   }
 
   Future<void> logout(BuildContext context) async {
-    await setOnline(false);
-    await FirebaseAuth.instance.signOut();
-    if (!context.mounted) return;
-    Navigator.popUntil(context, (route) => route.isFirst);
+    try {
+      await setOnline(false);
+      await FirebaseAuth.instance.signOut();
+
+      if (!context.mounted) return;
+
+      Navigator.popUntil(context, (route) => route.isFirst);
+    } catch (e) {
+      debugPrint('Driver logout error: $e');
+
+      if (!context.mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Uitloggen mislukt. Probeer opnieuw.')),
+      );
+    }
   }
 
   Future<void> _checkActiveRide() async {

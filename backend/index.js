@@ -5,6 +5,7 @@ require("dotenv").config();
 const express = require("express");
 const { requireAuth } = require("./middleware/auth");
 const rideRoutes = require("./routes/rides");
+const mapRoutes = require("./routes/maps");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -27,6 +28,7 @@ app.get("/api/me", requireAuth, (req, res) => {
 });
 
 app.use("/api/rides", rideRoutes);
+app.use("/api/maps", mapRoutes);
 
 app.use((req, res) => {
   res.status(404).json({

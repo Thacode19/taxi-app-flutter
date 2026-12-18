@@ -1,10 +1,10 @@
+import '../../services/zizzr_tile_config.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:async';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
+
 import '../../services/notification_service.dart';
 import '../../utils/fare_calculator.dart';
 //import 'package:cloud_functions/cloud_functions.dart';
@@ -13,6 +13,7 @@ import '../../core/theme/zizzr_theme.dart';
 import '../../core/widgets/zizzr_wordmark.dart';
 import '../../core/widgets/zizzr_ride_status.dart';
 import '../../core/widgets/zizzr_driver_card.dart';
+import '../../services/zizzr_map_service.dart';
 
 class RideTrackingScreen extends StatefulWidget {
   final String rideId;
@@ -191,39 +192,50 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
   // ===============================
   // ROUTE OPHALEN
   // ===============================
+  DateTime? _lastRouteAttempt;
+  bool _routeLoading = false;
+  LatLng? _lastRouteDestination;
+
   Future<void> fetchRoute(LatLng start, LatLng end) async {
     final key =
-        "${start.latitude},${start.longitude}-${end.latitude},${end.longitude}";
+        '${start.latitude},${start.longitude}-'
+        '${end.latitude},${end.longitude}';
 
-    // Voorkomt spam requests als route niet veranderd is
-    if (key == lastRouteKey) return;
-    lastRouteKey = key;
+    if (key == lastRouteKey || _routeLoading) return;
 
-    // FIX: http → https zodat Android het niet blokkeert
-    final url =
-        "https://router.project-osrm.org/route/v1/driving/"
-        "${start.longitude},${start.latitude};"
-        "${end.longitude},${end.latitude}"
-        "?overview=full&geometries=geojson";
+    final now = DateTime.now();
+
+    final destinationChanged = _lastRouteDestination != end;
+
+    if (!destinationChanged &&
+        _lastRouteAttempt != null &&
+        now.difference(_lastRouteAttempt!).inSeconds < 15) {
+      return;
+    }
+
+    _lastRouteAttempt = now;
+    _lastRouteDestination = end;
+    _routeLoading = true;
 
     try {
-      final response = await http.get(Uri.parse(url));
+      final data = await ZizzrMapService.getRoute(
+        pickupLatitude: start.latitude,
+        pickupLongitude: start.longitude,
+        destinationLatitude: end.latitude,
+        destinationLongitude: end.longitude,
+      );
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final coords = data['routes'][0]['geometry']['coordinates'];
-        final points = coords
-            .map<LatLng>(
-              (c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
-            )
-            .toList();
+      final points = ZizzrMapService.routePoints(data);
 
-        if (mounted) {
-          setState(() => routePoints = points);
-        }
-      }
+      if (!mounted) return;
+
+      lastRouteKey = key;
+
+      setState(() => routePoints = points);
     } catch (e) {
-      debugPrint("Route error: $e");
+      debugPrint('Route error: $e');
+    } finally {
+      _routeLoading = false;
     }
   }
 
@@ -296,7 +308,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
           final data = snapshot.data!.data() as Map<String, dynamic>;
           final status = data['status'];
 
-          if (status != 'accepted' && status != 'arrived') {
+          if (status != 'searching') {
             return const SizedBox.shrink();
           }
 
@@ -684,8 +696,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                 options: MapOptions(initialCenter: driverPos, initialZoom: 15),
                 children: [
                   TileLayer(
-                    urlTemplate:
-                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    urlTemplate: ZizzrTileConfig.urlTemplate,
                     userAgentPackageName: 'com.zizzr.app',
                   ),
                   PolylineLayer(
@@ -734,6 +745,7 @@ class _RideTrackingScreenState extends State<RideTrackingScreen> {
                         ),
                     ],
                   ),
+                  const ZizzrMapAttribution(),
                 ],
               ),
 

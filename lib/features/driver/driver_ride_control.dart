@@ -1,14 +1,14 @@
+import '../../services/zizzr_tile_config.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
 import '../../utils/fare_calculator.dart';
 import 'driver_request_screen.dart';
 import '../../services/zizzr_api_service.dart';
+import '../../services/zizzr_map_service.dart';
 
 class DriverRideControlScreen extends StatefulWidget {
   final String rideId;
@@ -237,37 +237,50 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
   /// - accepted: van jouw positie naar het ophaalpunt
   /// - arrived:  van ophaalpunt naar bestemming (voorbeeld van de rit)
   /// - started:  van jouw (live) positie naar de bestemming
+  DateTime? _lastRouteAttempt;
+  bool _routeLoading = false;
+  LatLng? _lastRouteDestination;
+
   Future<void> fetchRoute(LatLng start, LatLng end) async {
     final key =
         '${start.latitude},${start.longitude}-'
         '${end.latitude},${end.longitude}';
-    if (key == lastRouteKey) return;
-    lastRouteKey = key;
+
+    if (key == lastRouteKey || _routeLoading) return;
+
+    final now = DateTime.now();
+
+    final destinationChanged = _lastRouteDestination != end;
+
+    if (!destinationChanged &&
+        _lastRouteAttempt != null &&
+        now.difference(_lastRouteAttempt!).inSeconds < 15) {
+      return;
+    }
+
+    _lastRouteAttempt = now;
+    _lastRouteDestination = end;
+    _routeLoading = true;
 
     try {
-      final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/'
-        '${start.longitude},${start.latitude};'
-        '${end.longitude},${end.latitude}'
-        '?overview=full&geometries=geojson',
+      final data = await ZizzrMapService.getRoute(
+        pickupLatitude: start.latitude,
+        pickupLongitude: start.longitude,
+        destinationLatitude: end.latitude,
+        destinationLongitude: end.longitude,
       );
 
-      final response = await http.get(url);
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final coords =
-            data['routes'][0]['geometry']['coordinates'] as List<dynamic>;
-        final points = coords
-            .map<LatLng>(
-              (c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
-            )
-            .toList();
+      final points = ZizzrMapService.routePoints(data);
 
-        if (!mounted) return;
-        setState(() => routePoints = points);
-      }
+      if (!mounted) return;
+
+      lastRouteKey = key;
+
+      setState(() => routePoints = points);
     } catch (e) {
-      debugPrint("Route error: $e");
+      debugPrint('Route error: $e');
+    } finally {
+      _routeLoading = false;
     }
   }
 
@@ -779,8 +792,7 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                 ),
                                 children: [
                                   TileLayer(
-                                    urlTemplate:
-                                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                    urlTemplate: ZizzrTileConfig.urlTemplate,
                                     userAgentPackageName: 'com.zizzr.app',
                                     maxNativeZoom: 19,
                                   ),
@@ -841,6 +853,7 @@ class _DriverRideControlScreenState extends State<DriverRideControlScreen> {
                                         ),
                                     ],
                                   ),
+                                  const ZizzrMapAttribution(),
                                 ],
                               ),
                             ),

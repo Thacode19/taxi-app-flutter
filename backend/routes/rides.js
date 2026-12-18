@@ -1340,14 +1340,21 @@ router.post("/passenger-cancel", requireAuth, async (req, res) => {
           };
         }
 
-        if (
-          !["searching", "accepted", "arrived"].includes(
-            ride.status
-          )
-        ) {
+        // if (
+        //   !["searching", "accepted", "arrived"].includes(
+        //     ride.status
+        //   )
+        // ) {
+        //   throw new RideError(
+        //     409,
+        //     "Deze rit kan niet meer worden geannuleerd."
+        //   );
+        // }
+
+        if (ride.status !== "searching") {
           throw new RideError(
             409,
-            "Deze rit kan niet meer worden geannuleerd."
+            "Je kunt de rit niet meer annuleren nadat een chauffeur deze heeft geaccepteerd."
           );
         }
 

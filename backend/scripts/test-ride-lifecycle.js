@@ -346,22 +346,70 @@ async function main() {
 
     pass("Onbevoegde passagiersannulering geblokkeerd.");
 
-    // TEST 10: Eigen rit annuleren.
+    // TEST 10: Passagier mag na acceptatie niet annuleren.
+    expectStatus(
+      await post(passenger, "passenger-cancel", { rideId }),
+      409
+    );
+
+    assert.equal((await getRide(rideId)).status, "accepted");
+    assert.equal((await getUser(passenger)).activeRideId, rideId);
+    assert.equal((await getUser(winner)).activeRideId, rideId);
+
+    pass("Passagiersannulering na acceptatie geblokkeerd.");
+
+    // Passagier mag ook na aankomst niet annuleren.
+    const firstRideRef = db.collection("rides").doc(rideId);
+
+    await firstRideRef.update({ status: "arrived" });
+
+    expectStatus(
+      await post(passenger, "passenger-cancel", { rideId }),
+      409
+    );
+
+    assert.equal((await getRide(rideId)).status, "arrived");
+
+    pass("Passagiersannulering na aankomst geblokkeerd.");
+
+    // Herstel teststatus voor normale chauffeurannulering.
+    await firstRideRef.update({ status: "accepted" });
+
     expectSuccess(
-      await post(passenger, "passenger-cancel", {
+      await post(winner, "cancel", {
         rideId,
+        reason: "driver_cancelled",
       })
     );
 
     const cancelled = await getRide(rideId);
 
     assert.equal(cancelled.status, "cancelled");
-    assert.equal(cancelled.cancelledBy, passenger.localId);
+    assert.equal(cancelled.cancelledBy, winner.localId);
     assert.equal(cancelled.cancellationFee, 0);
 
-    pass("Passagier kan eigen geaccepteerde rit annuleren.");
+    pass("Chauffeur behoudt annuleringsmogelijkheid.");
 
-    // TEST 11: ActiveRideId opruimen.
+    // Controleer annulering voordat een chauffeur accepteert.
+    const thirdOrder = await post(passenger, "create", confirmedRoute);
+
+    expectSuccess(thirdOrder);
+
+    const thirdRideId = thirdOrder.body.rideId;
+
+    expectSuccess(
+      await post(passenger, "passenger-cancel", {
+        rideId: thirdRideId,
+      })
+    );
+
+    assert.equal((await getRide(thirdRideId)).status, "cancelled");
+    assert.equal((await getRide(thirdRideId)).cancelledBy, passenger.localId);
+    assert.equal((await getUser(passenger)).activeRideId, null);
+
+    pass("Passagier mag annuleren tijdens zoeken.");
+
+// TEST 11: ActiveRideId opruimen.
     assert.equal(
       (await getUser(passenger)).activeRideId,
       null
@@ -456,7 +504,7 @@ async function main() {
     pass("Definitieve prijs, wachtgeld en inkomsten correct.");
 
     console.log(
-      `\nSUCCESS: ${passed}/15 tests geslaagd.`
+      `\nSUCCESS: ${passed}/18 tests geslaagd.`
     );
 
   } finally {

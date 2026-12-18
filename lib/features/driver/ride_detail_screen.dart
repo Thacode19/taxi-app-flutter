@@ -1,14 +1,14 @@
-import 'dart:convert';
+import '../../services/zizzr_tile_config.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
 import 'driver_ride_control.dart';
 import '../../services/zizzr_api_service.dart';
 import '../../core/theme/zizzr_theme.dart';
 import '../../core/widgets/zizzr_wordmark.dart';
+import '../../services/zizzr_map_service.dart';
 
 class RideDetailScreen extends StatefulWidget {
   final String rideId;
@@ -76,98 +76,101 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
   }
 
   /// Enige route die we tonen: van de chauffeur naar het ophaalpunt.
+  DateTime? _lastDriverRouteAttempt;
+  bool _driverRouteLoading = false;
+
   Future<void> fetchDriverToPickupRoute(LatLng driver, LatLng pickup) async {
     final key =
         '${driver.latitude},${driver.longitude}-'
         '${pickup.latitude},${pickup.longitude}';
-    if (key == lastDriverRouteKey) return;
-    lastDriverRouteKey = key;
+
+    if (key == lastDriverRouteKey || _driverRouteLoading) return;
+
+    final now = DateTime.now();
+
+    if (_lastDriverRouteAttempt != null &&
+        now.difference(_lastDriverRouteAttempt!).inSeconds < 15) {
+      return;
+    }
+
+    _lastDriverRouteAttempt = now;
+    _driverRouteLoading = true;
 
     try {
-      final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/'
-        '${driver.longitude},${driver.latitude};'
-        '${pickup.longitude},${pickup.latitude}'
-        '?overview=full&geometries=geojson',
+      final data = await ZizzrMapService.getRoute(
+        pickupLatitude: driver.latitude,
+        pickupLongitude: driver.longitude,
+        destinationLatitude: pickup.latitude,
+        destinationLongitude: pickup.longitude,
       );
 
-      final response = await http.get(url).timeout(const Duration(seconds: 10));
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final coords =
-            data['routes'][0]['geometry']['coordinates'] as List<dynamic>;
-        final points = coords
-            .map<LatLng>(
-              (c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()),
-            )
-            .toList();
-        final distanceMeters = (data['routes'][0]['distance'] as num)
-            .toDouble();
+      final points = ZizzrMapService.routePoints(data);
 
-        if (!mounted) return;
-        setState(() {
-          driverToPickupRoute = points;
-          driverToPickupKm = distanceMeters / 1000;
-        });
+      if (!mounted) return;
 
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || isAccepting) return;
-          final bounds = LatLngBounds.fromPoints([driver, pickup]);
-          mapController.fitCamera(
-            CameraFit.bounds(
-              bounds: bounds,
-              padding: const EdgeInsets.all(50),
-              maxZoom: 17,
-            ),
-          );
-        });
-      }
+      lastDriverRouteKey = key;
+
+      setState(() {
+        driverToPickupRoute = points;
+        driverToPickupKm = (data['distanceKm'] as num).toDouble();
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || isAccepting) return;
+
+        final bounds = LatLngBounds.fromPoints([driver, pickup]);
+
+        mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.all(50),
+            maxZoom: 17,
+          ),
+        );
+      });
     } catch (e) {
-      debugPrint("Driver route error: $e");
+      debugPrint('Driver route error: $e');
+    } finally {
+      _driverRouteLoading = false;
     }
   }
 
   Future<String> getAddress(double lat, double lng) async {
     final key = '$lat,$lng';
-    if (_addressCache.containsKey(key)) return _addressCache[key]!;
+
+    if (_addressCache.containsKey(key)) {
+      return _addressCache[key]!;
+    }
 
     try {
-      final url = Uri.https('nominatim.openstreetmap.org', '/reverse', {
-        'lat': '$lat',
-        'lon': '$lng',
-        'format': 'json',
-      });
-
-      final response = await http.get(
-        url,
-        headers: {'User-Agent': 'flutter_app'},
+      final data = await ZizzrMapService.reverseAddress(
+        latitude: lat,
+        longitude: lng,
       );
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final address = data['address'];
-        String readable = '';
+      final address = data['address'];
+      String readable = '';
 
-        if (address != null) {
-          final road =
-              address['road'] ??
-              address['pedestrian'] ??
-              address['suburb'] ??
-              '';
-          final house = address['house_number'] ?? '';
-          readable = house.isNotEmpty ? '$road $house' : road;
-        }
+      if (address != null) {
+        final road =
+            address['road'] ?? address['pedestrian'] ?? address['suburb'] ?? '';
 
-        if (readable.isEmpty) {
-          readable = data['display_name'] ?? 'Onbekend adres';
-          if (readable.length > 60) {
-            readable = '${readable.substring(0, 60)}...';
-          }
-        }
+        final house = address['house_number'] ?? '';
 
-        _addressCache[key] = readable;
-        return readable;
+        readable = house.isNotEmpty ? '$road $house' : road;
       }
+
+      if (readable.isEmpty) {
+        readable = data['display_name'] ?? 'Onbekend adres';
+
+        if (readable.length > 50) {
+          readable = '${readable.substring(0, 50)}...';
+        }
+      }
+
+      _addressCache[key] = readable;
+
+      return readable;
     } catch (e) {
       debugPrint('Reverse geocode error: $e');
     }
@@ -454,8 +457,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                                   ),
                                   children: [
                                     TileLayer(
-                                      urlTemplate:
-                                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                      urlTemplate: ZizzrTileConfig.urlTemplate,
                                       userAgentPackageName: 'com.zizzr.app',
                                       maxNativeZoom: 19,
                                       errorTileCallback:
@@ -516,13 +518,7 @@ class _RideDetailScreenState extends State<RideDetailScreen> {
                                       ],
                                     ),
 
-                                    RichAttributionWidget(
-                                      attributions: [
-                                        TextSourceAttribution(
-                                          'OpenStreetMap contributors',
-                                        ),
-                                      ],
-                                    ),
+                                    const ZizzrMapAttribution(),
                                   ],
                                 ),
                         ),

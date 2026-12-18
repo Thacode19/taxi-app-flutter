@@ -1,6 +1,7 @@
+import 'services/zizzr_tile_config.dart';
 import 'package:latlong2/latlong.dart';
 import 'dart:async';
-import 'dart:convert';
+import 'services/zizzr_map_service.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -8,7 +9,7 @@ import 'utils/fare_calculator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:http/http.dart' as http;
+
 import 'package:taxi_passenger/features/auth/login_screen.dart';
 import './features/passenger/ride_tracking_screen.dart';
 import './features/passenger/passenger_history.dart';
@@ -63,6 +64,8 @@ class _MapScreenState extends State<MapScreen> {
   String orderingMessage = 'Prijs ophalen...';
 
   String? errorMessage;
+  String? searchError;
+  String? routeError;
   Timer? debounce;
 
   @override
@@ -182,67 +185,70 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  int _searchRequestId = 0;
+
   Future<void> searchLocation(String query) async {
-    if (query.isEmpty) {
-      setState(() => results.clear());
+    final requestId = ++_searchRequestId;
+
+    if (query.trim().isEmpty) {
+      setState(() {
+        results.clear();
+        isSearching = false;
+      });
       return;
     }
 
-    setState(() => isSearching = true);
+    setState(() {
+      isSearching = true;
+      searchError = null;
+    });
 
     try {
-      final url = Uri.https('nominatim.openstreetmap.org', '/search', {
-        'q': '$query Paramaribo Suriname',
-        'format': 'json',
-        'limit': '5',
-      });
+      final data = await ZizzrMapService.searchAddress(query);
 
-      final response = await http.get(
-        url,
-        headers: {'User-Agent': 'flutter_app'},
-      );
+      if (!mounted || requestId != _searchRequestId) return;
 
-      if (response.statusCode == 200) {
-        final List data = json.decode(response.body);
+      setState(() {
         results = data.map((e) => SearchResult.fromJson(e)).toList();
-        setState(() => isSearching = false);
-      } else {
-        throw Exception("Zoeken mislukt");
-      }
+        isSearching = false;
+      });
     } catch (e) {
+      if (!mounted || requestId != _searchRequestId) return;
+
       setState(() {
         isSearching = false;
-        errorMessage = e.toString();
+        searchError = 'Controleer je verbinding en probeer opnieuw.';
       });
     }
   }
 
+  int _routeRequestId = 0;
+
   Future<void> getRoute(LatLng start, LatLng end) async {
+    final requestId = ++_routeRequestId;
+    setState(() => routeError = null);
+
     try {
-      final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/driving/'
-        '${start.longitude},${start.latitude};'
-        '${end.longitude},${end.latitude}'
-        '?overview=full&geometries=geojson',
+      final data = await ZizzrMapService.getRoute(
+        pickupLatitude: start.latitude,
+        pickupLongitude: start.longitude,
+        destinationLatitude: end.latitude,
+        destinationLongitude: end.longitude,
       );
 
-      final response = await http.get(url);
+      if (!mounted || requestId != _routeRequestId) return;
 
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        final coords =
-            data['routes'][0]['geometry']['coordinates'] as List<dynamic>;
-        routePoints = coords
-            .map(
-              (e) => LatLng((e[1] as num).toDouble(), (e[0] as num).toDouble()),
-            )
-            .toList();
-        routeDistance = (data['routes'][0]['distance'] as num).toDouble();
-        routeDuration = (data['routes'][0]['duration'] as num).toDouble();
-        setState(() {});
-      }
+      setState(() {
+        routePoints = ZizzrMapService.routePoints(data);
+        routeDistance = (data['distanceKm'] as num).toDouble() * 1000;
+        routeDuration = (data['durationSeconds'] as num).toDouble();
+      });
     } catch (e) {
-      setState(() => errorMessage = e.toString());
+      if (!mounted || requestId != _routeRequestId) return;
+
+      setState(
+        () => routeError = 'Controleer je verbinding en probeer opnieuw.',
+      );
     }
   }
 
@@ -333,10 +339,14 @@ class _MapScreenState extends State<MapScreen> {
                   '${pricing.perMinuteWaitRate.toStringAsFixed(2)}/min.',
                 ),
                 const SizedBox(height: 12),
+                const SizedBox(height: 12),
                 const Text(
-                  'Dit is een geschatte prijs. '
-                  'De definitieve prijs wordt berekend op basis '
-                  'van de gereden afstand en wachttijd.',
+                  'Let op: zodra een chauffeur je rit heeft '
+                  'geaccepteerd, kun je deze niet meer zelf annuleren.',
+                  style: TextStyle(
+                    color: Colors.red,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ],
             ),
@@ -619,8 +629,7 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                     children: [
                       TileLayer(
-                        urlTemplate:
-                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        urlTemplate: ZizzrTileConfig.urlTemplate,
                         userAgentPackageName: 'com.zizzr.app',
                       ),
                       PolylineLayer(
@@ -675,11 +684,7 @@ class _MapScreenState extends State<MapScreen> {
                             ),
                         ],
                       ),
-                      const RichAttributionWidget(
-                        attributions: [
-                          TextSourceAttribution('OpenStreetMap contributors'),
-                        ],
-                      ),
+                      const ZizzrMapAttribution(),
                     ],
                   ),
 
@@ -740,268 +745,318 @@ class _MapScreenState extends State<MapScreen> {
             ),
 
             // ONDERSTE BESTELKAART
-            Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(28),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.08),
-                    blurRadius: 24,
-                    offset: const Offset(0, -5),
+            Flexible(
+              flex: 2,
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(28),
                   ),
-                ],
-              ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: ZizzrColors.border,
-                          borderRadius: BorderRadius.circular(10),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 24,
+                      offset: const Offset(0, -5),
+                    ),
+                  ],
+                ),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: ZizzrColors.border,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                       ),
-                    ),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    Text('Welkom bij Zizzr', style: theme.textTheme.bodySmall),
+                      Text(
+                        'Welkom bij Zizzr',
+                        style: theme.textTheme.bodySmall,
+                      ),
 
-                    const SizedBox(height: 4),
+                      const SizedBox(height: 4),
 
-                    Text(
-                      'Waar gaan we naartoe?',
-                      style: theme.textTheme.headlineMedium,
-                    ),
+                      Text(
+                        'Waar gaan we naartoe?',
+                        style: theme.textTheme.headlineMedium,
+                      ),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    TextField(
-                      controller: searchController,
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        hintText: 'Zoek je bestemming',
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        suffixIcon: searchController.text.isNotEmpty
-                            ? IconButton(
-                                tooltip: 'Wis bestemming',
-                                icon: const Icon(Icons.close_rounded),
-                                onPressed: () {
+                      TextField(
+                        controller: searchController,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Zoek je bestemming',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: searchController.text.isNotEmpty
+                              ? IconButton(
+                                  tooltip: 'Wis bestemming',
+                                  icon: const Icon(Icons.close_rounded),
+                                  onPressed: () {
+                                    debounce?.cancel();
+                                    _searchRequestId++;
+                                    _routeRequestId++;
+                                    searchController.clear();
+
+                                    setState(() {
+                                      results.clear();
+                                      searchError = null;
+                                      routeError = null;
+                                      isSearching = false;
+                                      searchedLocation = null;
+                                      routePoints.clear();
+                                      routeDistance = null;
+                                      routeDuration = null;
+                                    });
+
+                                    mapController.move(currentLocation!, 15);
+                                  },
+                                )
+                              : null,
+                        ),
+                        onChanged: (value) {
+                          debounce?.cancel();
+                          _searchRequestId++;
+                          _routeRequestId++;
+
+                          setState(() {
+                            results.clear();
+                            isSearching = false;
+                            searchedLocation = null;
+                            routePoints.clear();
+                            routeDistance = null;
+                            routeDuration = null;
+                            searchError = null;
+                            routeError = null;
+                          });
+
+                          final query = value.trim();
+
+                          if (query.length >= 3) {
+                            debounce = Timer(
+                              const Duration(milliseconds: 600),
+                              () {
+                                if (!mounted) return;
+                                searchLocation(query);
+                              },
+                            );
+                          }
+                        },
+                        onSubmitted: (value) {
+                          debounce?.cancel();
+                          searchLocation(value.trim());
+                        },
+                      ),
+
+                      if (searchError != null)
+                        Text(
+                          'Zoeken mislukt: $searchError',
+                          style: const TextStyle(color: Colors.red),
+                        ),
+
+                      if (routeError != null)
+                        Text(
+                          'Route ophalen mislukt: $routeError',
+                          style: const TextStyle(color: Colors.red),
+                        ),
+
+                      if (isSearching)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: LinearProgressIndicator(),
+                        ),
+
+                      if (results.isNotEmpty)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 160),
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.only(top: 8),
+                            itemCount: results.length,
+                            separatorBuilder: (_, _) =>
+                                const Divider(height: 1),
+                            itemBuilder: (context, index) {
+                              final item = results[index];
+
+                              return ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.location_on_outlined),
+                                title: Text(
+                                  item.displayName,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                                trailing: const Icon(
+                                  Icons.chevron_right_rounded,
+                                ),
+                                onTap: () async {
+                                  final location = LatLng(item.lat, item.lon);
+
                                   debounce?.cancel();
-                                  searchController.clear();
+                                  _searchRequestId++;
+                                  _routeRequestId++;
+
+                                  FocusScope.of(context).unfocus();
 
                                   setState(() {
+                                    searchedLocation = location;
+                                    isSearching = false;
+                                    searchError = null;
+                                    routeError = null;
+                                    searchController.text = item.displayName;
                                     results.clear();
-                                    searchedLocation = null;
                                     routePoints.clear();
                                     routeDistance = null;
                                     routeDuration = null;
                                   });
 
-                                  mapController.move(currentLocation!, 15);
-                                },
-                              )
-                            : null,
-                      ),
-                      onChanged: (value) {
-                        debounce?.cancel();
+                                  await getRoute(currentLocation!, location);
 
-                        setState(() {
-                          results.clear();
-                          searchedLocation = null;
-                          routePoints.clear();
-                          routeDistance = null;
-                          routeDuration = null;
-                        });
-                      },
-                      onSubmitted: (value) {
-                        debounce?.cancel();
-                        searchLocation(value.trim());
-                      },
-                    ),
+                                  if (!mounted) return;
 
-                    if (isSearching)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 8),
-                        child: LinearProgressIndicator(),
-                      ),
-
-                    if (results.isNotEmpty)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 160),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.only(top: 8),
-                          itemCount: results.length,
-                          separatorBuilder: (_, _) => const Divider(height: 1),
-                          itemBuilder: (context, index) {
-                            final item = results[index];
-
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.location_on_outlined),
-                              title: Text(
-                                item.displayName,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                              trailing: const Icon(Icons.chevron_right_rounded),
-                              onTap: () async {
-                                final location = LatLng(item.lat, item.lon);
-
-                                FocusScope.of(context).unfocus();
-
-                                setState(() {
-                                  searchedLocation = location;
-                                  searchController.text = item.displayName;
-                                  results.clear();
-                                  routePoints.clear();
-                                  routeDistance = null;
-                                  routeDuration = null;
-                                });
-
-                                await getRoute(currentLocation!, location);
-
-                                if (!mounted) return;
-
-                                if (routePoints.isNotEmpty) {
-                                  mapController.fitCamera(
-                                    CameraFit.bounds(
-                                      bounds: LatLngBounds.fromPoints(
-                                        routePoints,
+                                  if (routePoints.isNotEmpty) {
+                                    mapController.fitCamera(
+                                      CameraFit.bounds(
+                                        bounds: LatLngBounds.fromPoints(
+                                          routePoints,
+                                        ),
+                                        padding: const EdgeInsets.all(50),
                                       ),
-                                      padding: const EdgeInsets.all(50),
-                                    ),
-                                  );
-                                }
-                              },
-                            );
-                          },
+                                    );
+                                  }
+                                },
+                              );
+                            },
+                          ),
                         ),
-                      ),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    if (hasRoute) ...[
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: ZizzrColors.background,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: ZizzrColors.border),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 52,
-                              height: 52,
-                              decoration: BoxDecoration(
-                                color: ZizzrColors.accent.withValues(
-                                  alpha: 0.20,
+                      if (hasRoute) ...[
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: ZizzrColors.background,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: ZizzrColors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: ZizzrColors.accent.withValues(
+                                    alpha: 0.20,
+                                  ),
+                                  borderRadius: BorderRadius.circular(14),
                                 ),
-                                borderRadius: BorderRadius.circular(14),
+                                child: const Icon(
+                                  Icons.local_taxi_rounded,
+                                  size: 30,
+                                  color: ZizzrColors.primary,
+                                ),
                               ),
-                              child: const Icon(
-                                Icons.local_taxi_rounded,
-                                size: 30,
-                                color: ZizzrColors.primary,
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Zizzr Standard',
+                                      style: theme.textTheme.titleMedium,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${(routeDistance! / 1000).toStringAsFixed(2)} km'
+                                      ' · '
+                                      '${(routeDuration! / 60).ceil()} min\n'
+                                      '${pricing.label} · SRD ${pricing.perKm.toStringAsFixed(0)}/km\n'
+                                      '${pricing.freeWaitMinutes} min gratis wachten',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
                               ),
+                              Text(
+                                'SRD ${estimatedFare.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ] else
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.my_location_rounded,
+                              size: 17,
+                              color: ZizzrColors.success,
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 8),
                             Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Zizzr Standard',
-                                    style: theme.textTheme.titleMedium,
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '${(routeDistance! / 1000).toStringAsFixed(2)} km'
-                                    ' · '
-                                    '${(routeDuration! / 60).ceil()} min\n'
-                                    '${pricing.label} · SRD ${pricing.perKm.toStringAsFixed(0)}/km\n'
-                                    '${pricing.freeWaitMinutes} min gratis wachten',
-                                    style: theme.textTheme.bodySmall,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              'SRD ${estimatedFare.toStringAsFixed(2)}',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
+                              child: Text(
+                                'Vertrek vanaf je huidige locatie',
+                                style: theme.textTheme.bodySmall,
                               ),
                             ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                    ] else
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.my_location_rounded,
-                            size: 17,
-                            color: ZizzrColors.success,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Vertrek vanaf je huidige locatie',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        ],
-                      ),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: hasRoute && !isOrdering ? orderTaxi : null,
-                        child: isOrdering
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const SizedBox(
-                                    width: 20,
-                                    height: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: hasRoute && !isOrdering ? orderTaxi : null,
+                          child: isOrdering
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Flexible(child: Text(orderingMessage)),
-                                ],
-                              )
-                            : const Text('Bestel een Zizzr'),
+                                    const SizedBox(width: 12),
+                                    Flexible(child: Text(orderingMessage)),
+                                  ],
+                                )
+                              : const Text('Bestel een Zizzr'),
+                        ),
                       ),
-                    ),
 
-                    if (isOrdering) ...[
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Even geduld. Verbinding maken met Zizzr '
-                        'kan soms iets langer duren.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12),
-                      ),
+                      if (isOrdering) ...[
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Even geduld. Verbinding maken met Zizzr '
+                          'kan soms iets langer duren.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

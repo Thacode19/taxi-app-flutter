@@ -6,7 +6,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../driver/driver_request_screen.dart';
 import '../driver/pending_approval_screen.dart';
 import '../admin/dashboard_stub.dart';
-import 'login_screen.dart';
 
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
@@ -38,7 +37,7 @@ class AuthGate extends StatelessWidget {
         }
 
         if (!authSnap.hasData) {
-          return const LoginScreen();
+          return const MapScreen();
         }
 
         final uid = authSnap.data!.uid;
