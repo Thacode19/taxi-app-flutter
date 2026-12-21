@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:taxi_passenger/map_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -80,6 +81,44 @@ class AuthGate extends StatelessWidget {
 
             final data = userSnap.data!.data() as Map<String, dynamic>;
             final role = data['role'];
+
+            if (kIsWeb && (role == 'driver' || role == 'admin')) {
+              return Scaffold(
+                body: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.phone_android, size: 64),
+                        const SizedBox(height: 24),
+                        const Text(
+                          'Gebruik de Zizzr Android-app',
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'De webversie is momenteel uitsluitend '
+                          'beschikbaar voor passagiers.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed: () async {
+                            await FirebaseAuth.instance.signOut();
+                          },
+                          child: const Text('Uitloggen'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
 
             if (role == 'admin') {
               return const AdminDashboard();
