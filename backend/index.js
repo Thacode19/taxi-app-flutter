@@ -3,6 +3,7 @@
 require("dotenv").config();
 
 const express = require("express");
+const cors = require("cors");
 const { requireAuth } = require("./middleware/auth");
 const rideRoutes = require("./routes/rides");
 const mapRoutes = require("./routes/maps");
@@ -11,6 +12,31 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.disable("x-powered-by");
+
+const allowedOrigins = new Set(
+  (process.env.ZIZZR_WEB_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
+
+if (
+  process.env.NODE_ENV === "development" &&
+  process.env.GCLOUD_PROJECT === "demo-taxi-security"
+) {
+  allowedOrigins.add("http://localhost:8080");
+  allowedOrigins.add("http://127.0.0.1:8080");
+}
+
+app.use(cors({
+  origin(origin, callback) {
+    callback(null, !origin || allowedOrigins.has(origin));
+  },
+  methods: ["GET", "POST", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "Accept"],
+  credentials: false,
+  maxAge: 600,
+}));
 
 app.use(express.json({ limit: "32kb" }));
 

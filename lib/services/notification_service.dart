@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 /// Lichte notificatieservice: toont een systeemmelding terwijl de app
@@ -17,7 +18,7 @@ class NotificationService {
   bool _initialized = false;
 
   Future<void> init() async {
-    if (_initialized) return;
+    if (kIsWeb || _initialized) return;
 
     const androidSettings = AndroidInitializationSettings(
       '@mipmap/ic_launcher',
@@ -48,6 +49,7 @@ class NotificationService {
   }
 
   Future<void> show({required String title, required String body}) async {
+    if (kIsWeb) return;
     const androidDetails = AndroidNotificationDetails(
       'taxi_app_channel',
       'Taxi app meldingen',

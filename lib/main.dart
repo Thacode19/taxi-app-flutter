@@ -21,7 +21,9 @@ const bool useFirebaseEmulators = bool.fromEnvironment(
 );
 
 // De Flutter-buildflavor: emulator of production.
-const String? appFlavor = flutter_services.appFlavor;
+const String? appFlavor = kIsWeb
+    ? (useFirebaseEmulators ? 'emulator' : 'production')
+    : flutter_services.appFlavor;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -50,15 +52,21 @@ void main() async {
   // Firebase initialiseren met de juiste configuratie.
   await Firebase.initializeApp(
     options: useFirebaseEmulators
-        ? FirebaseEmulatorOptions.options
+        ? (kIsWeb
+              ? FirebaseEmulatorOptions.web
+              : FirebaseEmulatorOptions.options)
         : DefaultFirebaseOptions.currentPlatform,
   );
 
   if (useFirebaseEmulators) {
     // Geen Analytics- of Crashlytics-gegevens verzamelen tijdens tests.
-    await FirebaseAnalytics.instance.setAnalyticsCollectionEnabled(false);
+    if (!kIsWeb) {
+      await FirebaseAnalytics.instance.setAnalyticsCollectionEnabled(false);
+    }
 
-    await FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(false);
+    if (!kIsWeb) {
+      await FirebaseCrashlytics.instance.setCrashlyticsCollectionEnabled(false);
+    }
 
     // Fysieke Samsung via USB + ADB Reverse:
     // 127.0.0.1 verwijst naar de ontwikkelcomputer.
@@ -87,7 +95,7 @@ void main() async {
     ).useFunctionsEmulator(host, 5001, automaticHostMapping: false);
 
     debugPrint('Firebase EMULATOR MODE: demo-taxi-security');
-  } else {
+  } else if (!kIsWeb) {
     // Productie: Flutter-fouten doorsturen naar Crashlytics.
     FlutterError.onError = (FlutterErrorDetails details) {
       FlutterError.presentError(details);
@@ -107,14 +115,14 @@ void main() async {
   }
   // Houd de Crashlytics-gebruikersidentificatie centraal bij.
   // Tijdens emulatortests wordt deze listener niet gestart.
-  if (!useFirebaseEmulators) {
+  if (!kIsWeb && !useFirebaseEmulators) {
     FirebaseAuth.instance.authStateChanges().listen((user) {
       FirebaseCrashlytics.instance.setUserIdentifier(user?.uid ?? '');
     });
   }
 
   // Lokale notificaties in beide modi initialiseren.
-  await NotificationService().init();
+  if (!kIsWeb) await NotificationService().init();
 
   runApp(const MyApp());
 
