@@ -4,6 +4,12 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Auditlogs are accessible only through the backend.
+    match /adminAuditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+
     function signedIn() {
       return request.auth != null;
     }

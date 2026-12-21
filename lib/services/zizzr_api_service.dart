@@ -131,6 +131,77 @@ class ZizzrApiService {
     throw ZizzrApiException(503, 'Zizzr is tijdelijk niet beschikbaar.');
   }
 
+  static Future<Map<String, dynamic>> get(String path) async {
+    if (_baseUrl.isEmpty) {
+      throw StateError('ZIZZR_API_URL ontbreekt.');
+    }
+
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      throw ZizzrApiException(401, 'Je moet ingelogd zijn.');
+    }
+
+    final token = await user.getIdToken();
+
+    if (token == null || token.isEmpty) {
+      throw ZizzrApiException(401, 'Je sessie is verlopen.');
+    }
+
+    try {
+      final response = await http
+          .get(
+            Uri.parse('$_baseUrl$path'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 120));
+
+      final decoded = jsonDecode(response.body);
+
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Ongeldig serverantwoord.');
+      }
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw ZizzrApiException(
+          response.statusCode,
+          decoded['error']?.toString() ?? 'Er is iets misgegaan.',
+        );
+      }
+
+      return decoded;
+    } on TimeoutException {
+      throw ZizzrApiException(408, 'De server reageert langzaam.');
+    } on http.ClientException {
+      throw ZizzrApiException(503, 'Verbinding met Zizzr mislukt.');
+    } on FormatException {
+      throw ZizzrApiException(503, 'Ongeldig serverantwoord.');
+    }
+  }
+
+  static Future<Map<String, dynamic>> getActiveAdminRides() {
+    return get('/api/admin/rides/active');
+  }
+
+  static Future<Map<String, dynamic>> getAdminAuditLogs() {
+    return get('/api/admin/audit');
+  }
+
+  static Future<Map<String, dynamic>> adminCancelRide({
+    required String rideId,
+    required String reason,
+    required String expectedStatus,
+  }) {
+    return post('/api/admin/rides/cancel', {
+      'rideId': rideId,
+      'reason': reason,
+      'expectedStatus': expectedStatus,
+    });
+  }
+
   static Future<String> getAuthenticatedUserId() async {
     final user = FirebaseAuth.instance.currentUser;
 

@@ -29,6 +29,7 @@ app.get("/api/me", requireAuth, (req, res) => {
 
 app.use("/api/rides", rideRoutes);
 app.use("/api/maps", mapRoutes);
+app.use("/api/admin", require("./routes/admin"));
 
 app.use((req, res) => {
   res.status(404).json({
