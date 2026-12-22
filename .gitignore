@@ -102,3 +102,6 @@ firebase-adminsdk*.json
 firebase-debug.log*
 firestore-debug.log*
 ui-debug.log*
+
+# Cloudflare Wrangler local files
+.wrangler/
