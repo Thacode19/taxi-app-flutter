@@ -41,48 +41,47 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyAUX4MMEcizEncVwqhhKHJDiJkMh6T6oik',
-    appId: '1:330348361795:web:65274c4cbd46f738ae3cf6',
-    messagingSenderId: '330348361795',
-    projectId: 'kingdontaxiservices',
-    authDomain: 'kingdontaxiservices.firebaseapp.com',
-    storageBucket: 'kingdontaxiservices.firebasestorage.app',
-    measurementId: 'G-XV2DC1W67W',
+    apiKey: 'AIzaSyDeHf0ghhM-QIjUVhPxsoqUclIE5-2dkcQ',
+    appId: '1:392090120334:web:c6720cd810c400f1afd9df',
+    messagingSenderId: '392090120334',
+    projectId: 'zizzr-prod',
+    authDomain: 'zizzr-prod.firebaseapp.com',
+    storageBucket: 'zizzr-prod.firebasestorage.app',
   );
 
   static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'AIzaSyD3zDCGhsLGw9PAEYvt1v1uNvDuinmRnbk',
-    appId: '1:330348361795:android:63122e52208b74b9ae3cf6',
-    messagingSenderId: '330348361795',
-    projectId: 'kingdontaxiservices',
-    storageBucket: 'kingdontaxiservices.firebasestorage.app',
+    apiKey: 'AIzaSyBWUkpLpzyJtp9g-09EqGIMzFozluRmv1U',
+    appId: '1:392090120334:android:0c603f9c6b05973eafd9df',
+    messagingSenderId: '392090120334',
+    projectId: 'zizzr-prod',
+    storageBucket: 'zizzr-prod.firebasestorage.app',
   );
 
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'AIzaSyD6i3iK5NF2PGaKiMZLKumROhca_0oWuUs',
-    appId: '1:330348361795:ios:5435ef26a036a9d2ae3cf6',
-    messagingSenderId: '330348361795',
-    projectId: 'kingdontaxiservices',
-    storageBucket: 'kingdontaxiservices.firebasestorage.app',
+    apiKey: 'AIzaSyBft0oB2bfH4MslHjQfnQ966P6jYu3T56o',
+    appId: '1:392090120334:ios:db12fc73a982e762afd9df',
+    messagingSenderId: '392090120334',
+    projectId: 'zizzr-prod',
+    storageBucket: 'zizzr-prod.firebasestorage.app',
     iosBundleId: 'com.example.taxiPassenger',
   );
 
   static const FirebaseOptions macos = FirebaseOptions(
-    apiKey: 'AIzaSyD6i3iK5NF2PGaKiMZLKumROhca_0oWuUs',
-    appId: '1:330348361795:ios:5435ef26a036a9d2ae3cf6',
-    messagingSenderId: '330348361795',
-    projectId: 'kingdontaxiservices',
-    storageBucket: 'kingdontaxiservices.firebasestorage.app',
+    apiKey: 'AIzaSyBft0oB2bfH4MslHjQfnQ966P6jYu3T56o',
+    appId: '1:392090120334:ios:db12fc73a982e762afd9df',
+    messagingSenderId: '392090120334',
+    projectId: 'zizzr-prod',
+    storageBucket: 'zizzr-prod.firebasestorage.app',
     iosBundleId: 'com.example.taxiPassenger',
   );
 
   static const FirebaseOptions windows = FirebaseOptions(
-    apiKey: 'AIzaSyAUX4MMEcizEncVwqhhKHJDiJkMh6T6oik',
-    appId: '1:330348361795:web:6e62e039c6b015dfae3cf6',
-    messagingSenderId: '330348361795',
-    projectId: 'kingdontaxiservices',
-    authDomain: 'kingdontaxiservices.firebaseapp.com',
-    storageBucket: 'kingdontaxiservices.firebasestorage.app',
-    measurementId: 'G-F1VKQ7H2H7',
+    apiKey: 'AIzaSyDeHf0ghhM-QIjUVhPxsoqUclIE5-2dkcQ',
+    appId: '1:392090120334:web:299978bfd62b301fafd9df',
+    messagingSenderId: '392090120334',
+    projectId: 'zizzr-prod',
+    authDomain: 'zizzr-prod.firebaseapp.com',
+    storageBucket: 'zizzr-prod.firebasestorage.app',
   );
+
 }
