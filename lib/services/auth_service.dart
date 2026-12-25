@@ -11,6 +11,47 @@ class AuthService {
   // =========================
   User? get currentUser => _auth.currentUser;
 
+  // Email verification is separate from creating the account/profile.
+  Future<void> sendVerificationEmail() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw StateError('Log eerst in.');
+    }
+    await _auth.setLanguageCode('nl');
+    await user.reload();
+    final refreshedUser = _auth.currentUser;
+    if (refreshedUser == null || refreshedUser.uid != user.uid) {
+      throw StateError('Log opnieuw in.');
+    }
+    if (!refreshedUser.emailVerified) {
+      await refreshedUser.sendEmailVerification();
+    }
+  }
+
+  Future<bool> refreshEmailVerification() async {
+    final user = _auth.currentUser;
+    if (user == null) throw StateError('Log eerst in.');
+    await user.reload();
+    final refreshedUser = _auth.currentUser;
+    if (refreshedUser == null || refreshedUser.uid != user.uid) {
+      throw StateError('Log opnieuw in.');
+    }
+    if (refreshedUser.emailVerified) {
+      await refreshedUser.getIdToken(true);
+    }
+    return refreshedUser.emailVerified;
+  }
+
+  Future<void> sendPasswordReset(String email) async {
+    await _auth.setLanguageCode('nl');
+    try {
+      await _auth.sendPasswordResetEmail(email: email.trim());
+    } on FirebaseAuthException catch (e) {
+      // Do not disclose whether an address is registered.
+      if (e.code != 'user-not-found') rethrow;
+    }
+  }
+
   // =========================
   // Register Passenger
   // =========================

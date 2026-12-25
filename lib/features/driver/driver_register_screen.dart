@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/zizzr_account_page.dart';
 import '../../services/auth_service.dart';
+import '../auth/email_verification_dialog.dart';
 
 class DriverRegisterScreen extends StatefulWidget {
   const DriverRegisterScreen({super.key});
@@ -43,10 +44,21 @@ class _DriverRegisterScreenState extends State<DriverRegisterScreen> {
       result = 'Er ging iets mis. Probeer opnieuw.';
     }
 
+    // A mail delivery failure must not be reported as a failed account creation.
+    final verificationMessage = result == null
+        ? await sendInitialVerification(auth)
+        : null;
+
     if (!mounted) return;
     setState(() => loading = false);
 
     if (result == null) {
+      await showEmailVerificationDialog(
+        context,
+        auth,
+        initialMessage: verificationMessage,
+      );
+      if (!mounted) return;
       Navigator.pop(context);
     } else {
       ScaffoldMessenger.of(

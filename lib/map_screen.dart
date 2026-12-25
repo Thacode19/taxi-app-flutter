@@ -11,6 +11,8 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'package:taxi_passenger/features/auth/login_screen.dart';
+import 'features/auth/email_verification_dialog.dart';
+import 'services/auth_service.dart';
 import './features/passenger/ride_tracking_screen.dart';
 import './features/passenger/passenger_history.dart';
 import './infoscreen.dart';
@@ -583,6 +585,11 @@ class _MapScreenState extends State<MapScreen> {
                     onSelected: (value) async {
                       if (value == 'logout') {
                         await FirebaseAuth.instance.signOut();
+                      } else if (value == 'verify_email') {
+                        await showEmailVerificationDialog(
+                          context,
+                          AuthService(),
+                        );
                       } else if (value == 'profile') {
                         Navigator.push(
                           context,
@@ -598,6 +605,10 @@ class _MapScreenState extends State<MapScreen> {
                       const PopupMenuItem(
                         value: 'profile',
                         child: Text('Mijn profiel'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'verify_email',
+                        child: Text('E-mail verifiëren'),
                       ),
                       const PopupMenuItem(
                         value: 'logout',
