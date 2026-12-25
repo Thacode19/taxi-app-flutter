@@ -10,9 +10,10 @@ const { getAuth } = require("firebase-admin/auth");
 const { getFirestore } = require("firebase-admin/firestore");
 
 const isProduction = process.env.NODE_ENV === "production";
+const PRODUCTION_PROJECT_ID = "zizzr-prod";
 
 const projectId =
-  process.env.GCLOUD_PROJECT || "kingdontaxiservices";
+  process.env.GCLOUD_PROJECT || PRODUCTION_PROJECT_ID;
 
 const usesEmulators = Boolean(
   process.env.FIREBASE_AUTH_EMULATOR_HOST ||
@@ -28,7 +29,7 @@ if (isProduction && usesEmulators) {
 let credential;
 
 if (isProduction) {
-  if (projectId !== "kingdontaxiservices") {
+  if (projectId !== PRODUCTION_PROJECT_ID) {
     throw new Error("Ongeldig Firebase-productieproject.");
   }
 
