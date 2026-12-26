@@ -201,7 +201,7 @@ test("Passenger cannot change price of existing ride", async () => {
     }
   });
 //t5
-  test("Passenger can cancel own searching ride", async () => {
+  test("Passenger cannot cancel own searching ride directly in Firestore", async () => {
     const testEnv = await initializeTestEnvironment({
       projectId: "demo-taxi-security",
       firestore: {
@@ -237,7 +237,7 @@ test("Passenger cannot change price of existing ride", async () => {
         .collection("rides")
         .doc(rideId);
 
-      await assertSucceeds(
+      await assertFails(
         rideDoc.update({ status: "cancelled" })
       );
     } finally {
@@ -344,7 +344,7 @@ test("Passenger cannot change price of existing ride", async () => {
 
 
   //t8
-test("Driver can accept available ride without changing price", async () => {
+test("Driver cannot accept available ride directly in Firestore even without changing price", async () => {
     const testEnv = await initializeTestEnvironment({
       projectId: "demo-taxi-security",
       firestore: {
@@ -388,7 +388,7 @@ test("Driver can accept available ride without changing price", async () => {
         .collection("rides")
         .doc(rideId);
 
-      await assertSucceeds(
+      await assertFails(
         rideDoc.update({
           driverId: driverId,
           status: "accepted",
@@ -888,7 +888,7 @@ test("Driver cannot update GPS coordinates directly", async () => {
   });
   
   
-test("Approved driver can start an arrived ride", async () => {
+test("Approved driver cannot start an arrived ride directly in Firestore", async () => {
     const testEnv = await initializeTestEnvironment({
       projectId: "demo-taxi-security",
       firestore: {
@@ -924,7 +924,7 @@ test("Approved driver can start an arrived ride", async () => {
   
       const driver = testEnv.authenticatedContext(driverId);
   
-      await assertSucceeds(
+      await assertFails(
         driver.firestore()
           .collection("rides")
           .doc(rideId)
@@ -938,7 +938,7 @@ test("Approved driver can start an arrived ride", async () => {
   });
 
   
-test("Approved driver can arrive and start ride with server timestamps", async () => {
+test("Approved driver cannot arrive or start directly even with server timestamps", async () => {
     const testEnv = await initializeTestEnvironment({
       projectId: "demo-taxi-security",
       firestore: {
@@ -981,7 +981,7 @@ require("firebase/compat/firestore");
 const FieldValue = firebase.firestore.FieldValue;
   
       // Chauffeur arriveert.
-      await assertSucceeds(
+      await assertFails(
         rideDoc.update({
           status: "arrived",
           updatedAt: FieldValue.serverTimestamp(),
@@ -989,8 +989,16 @@ const FieldValue = firebase.firestore.FieldValue;
         })
       );
   
-      // Chauffeur start de rit.
-      await assertSucceeds(
+      // Seed a legitimate arrived state as the backend would do. Even then
+      // the client must not bypass the API to start the trip.
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        await context.firestore().collection("rides").doc(rideId).update({
+          status: "arrived",
+        });
+      });
+
+      // Chauffeur probeert de rit rechtstreeks te starten.
+      await assertFails(
         rideDoc.update({
           status: "started",
           updatedAt: FieldValue.serverTimestamp(),
@@ -1276,7 +1284,7 @@ test("Passenger cannot create ride with forged protected fields", async () => {
 });
   
 
-test("Passenger can create a valid searching ride", async () => {
+test("Passenger cannot create even a valid searching ride directly in Firestore", async () => {
   const testEnv = await initializeTestEnvironment({
     projectId: "demo-taxi-security",
     firestore: {
@@ -1293,7 +1301,7 @@ test("Passenger can create a valid searching ride", async () => {
     const passengerId = "test-passenger-valid-create";
     const passenger = testEnv.authenticatedContext(passengerId);
 
-    await assertSucceeds(
+    await assertFails(
       passenger.firestore().collection("rides").add({
         passengerId,
         driverId: null,
@@ -1316,7 +1324,7 @@ test("Driver cannot start ride while waiting", async () => {
     firestore: {
       host: "127.0.0.1",
       port: 8085,
-      rules: readFileSync("../firestore.rules", "utf8"),
+      rules: readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8"),
     },
   });
 
@@ -1364,7 +1372,7 @@ test("Driver cannot skip arrived status", async () => {
     firestore: {
       host: "127.0.0.1",
       port: 8085,
-      rules: readFileSync("../firestore.rules", "utf8"),
+      rules: readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8"),
     },
   });
 
