@@ -2,6 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../services/driver_update_service.dart';
+import '../../services/zizzr_api_service.dart';
 import '../../services/notification_service.dart';
 import 'driver_ride_control.dart';
 import 'ride_detail_screen.dart';
@@ -26,6 +29,125 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
 
   StreamSubscription<QuerySnapshot>? _newRideSub;
   bool _isFirstRideSnapshot = true;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _policySub;
+  DriverUpdatePolicy? _updatePolicy;
+  int? _installedBuild;
+  bool _versionCheckFailed = false;
+  bool _changingOnline = false;
+
+  bool get _requiresUpdate =>
+      _updatePolicy?.requiredFor(_installedBuild) ?? false;
+
+  Future<void> _listenForDriverUpdates() async {
+    try {
+      _installedBuild = await DriverUpdateService.installedBuild();
+      if (!mounted) return;
+      _policySub = FirebaseFirestore.instance
+          .collection('appConfig')
+          .doc('driverAndroid')
+          .snapshots()
+          .listen((snapshot) {
+            if (!mounted) return;
+            try {
+              final policy = DriverUpdatePolicy.fromData(snapshot.data());
+              final wasRequired = _requiresUpdate;
+              setState(() {
+                _updatePolicy = policy;
+                _versionCheckFailed = false;
+              });
+              if (_requiresUpdate && !wasRequired) {
+                unawaited(_goOfflineForUpdate());
+              }
+            } on FormatException {
+              setState(() {
+                _versionCheckFailed = true;
+                _updatePolicy = null;
+              });
+            }
+          }, onError: (Object error) {
+            if (!mounted) return;
+            setState(() {
+              _versionCheckFailed = true;
+              _updatePolicy = null;
+            });
+          });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _versionCheckFailed = true);
+    }
+  }
+
+  Future<void> _goOfflineForUpdate() async {
+    try {
+      await setOnline(false);
+    } catch (e) {
+      debugPrint('Offline zetten voor update mislukt: $e');
+      // The API still rejects new ride acceptance from an outdated build.
+    }
+  }
+
+  Future<void> _downloadUpdate() async {
+    final uri = _updatePolicy?.downloadUrl;
+    if (uri == null) return;
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Keep the driver in the dashboard if the browser could not be opened.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Download openen mislukt. Probeer opnieuw.')),
+    );
+  }
+
+  Widget _updateBanner() {
+    final policy = _updatePolicy;
+    if (_versionCheckFailed) {
+      return ListTile(
+        leading: const Icon(Icons.warning_amber_rounded),
+        title: const Text('Versiecontrole tijdelijk niet beschikbaar'),
+        subtitle: const Text('Controleer je verbinding en probeer opnieuw.'),
+        trailing: IconButton(
+          tooltip: 'Opnieuw controleren',
+          icon: const Icon(Icons.refresh),
+          onPressed: () async {
+            await _policySub?.cancel();
+            if (!mounted) return;
+            setState(() => _versionCheckFailed = false);
+            await _listenForDriverUpdates();
+          },
+        ),
+      );
+    }
+    if (policy == null || !policy.availableFor(_installedBuild)) {
+      return const SizedBox.shrink();
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _requiresUpdate ? 'Update verplicht' : 'Nieuwe versie beschikbaar',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text(
+              _requiresUpdate
+                  ? 'Installeer de nieuwste Zizzr-app voordat je een nieuwe rit aanneemt.'
+                  : 'Je kunt blijven rijden of de nieuwste versie installeren.',
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _downloadUpdate,
+              icon: const Icon(Icons.download),
+              label: const Text('Update downloaden'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -50,7 +172,8 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
             }
 
             for (final change in snap.docChanges) {
-              if (change.type == DocumentChangeType.added) {
+              if (change.type == DocumentChangeType.added &&
+                  _updatePolicy != null && !_requiresUpdate) {
                 NotificationService().show(
                   title: "Nieuwe rit beschikbaar!",
                   body: "Er staat een rit klaar om te accepteren.",
@@ -67,6 +190,7 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
   @override
   void dispose() {
     _newRideSub?.cancel();
+    _policySub?.cancel();
     super.dispose();
   }
 
@@ -114,6 +238,17 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
   }
 
   Future<void> setOnline(bool value) async {
+    if (value) {
+      if (_versionCheckFailed || _updatePolicy == null || _requiresUpdate) {
+        throw ZizzrApiException(426, 'Controleer eerst of je Zizzr moet bijwerken.');
+      }
+      await ZizzrApiService.post('/api/rides/driver-availability', {
+        'isOnline': true,
+        'appBuild': _installedBuild,
+      });
+      return;
+    }
+    // Going offline and logging out must work even when an update is required.
     await FirebaseFirestore.instance
         .collection('users')
         .doc(widget.driverId)
@@ -163,7 +298,10 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
       return;
     }
 
-    if (mounted) setState(() => isCheckingRide = false);
+    if (mounted) {
+      setState(() => isCheckingRide = false);
+      unawaited(_listenForDriverUpdates());
+    }
   }
 
   Widget _statCard({
@@ -289,7 +427,8 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
             );
           }
 
-          final isOnline = userData['isOnline'] == true;
+          final storedOnline = userData['isOnline'] == true;
+          final isOnline = storedOnline && _updatePolicy != null && !_requiresUpdate;
 
           final name = userData['name'] as String? ?? 'Chauffeur';
 
@@ -320,6 +459,7 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     const SizedBox(height: 16),
+                    _updateBanner(),
 
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -345,7 +485,9 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  isOnline
+                                  _requiresUpdate
+                                      ? 'Update verplicht'
+                                      : isOnline
                                       ? 'Je bent online'
                                       : 'Je bent offline',
                                   style: const TextStyle(
@@ -356,26 +498,28 @@ class _DriverRequestScreenState extends State<DriverRequestScreen> {
                                 ),
                               ),
                               Switch(
-                                value: isOnline,
+                                value: storedOnline,
                                 activeThumbColor: Colors.white,
                                 activeTrackColor: ZizzrColors.success,
-                                onChanged: (value) async {
-                                  try {
-                                    await setOnline(value);
-                                  } catch (e) {
-                                    if (!mounted) return;
-
-                                    ScaffoldMessenger.of(
-                                      this.context,
-                                    ).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                          'Status wijzigen mislukt.',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
+                                onChanged: _changingOnline ||
+                                        (!storedOnline && (_updatePolicy == null ||
+                                            _requiresUpdate || _versionCheckFailed))
+                                    ? null
+                                    : (value) async {
+                                        setState(() => _changingOnline = true);
+                                        try {
+                                          await setOnline(value);
+                                        } catch (e) {
+                                          if (!mounted) return;
+                                          ScaffoldMessenger.of(this.context).showSnackBar(
+                                            SnackBar(content: Text(e is ZizzrApiException
+                                                ? e.message
+                                                : 'Status wijzigen mislukt.')),
+                                          );
+                                        } finally {
+                                          if (mounted) setState(() => _changingOnline = false);
+                                        }
+                                      },
                               ),
                             ],
                           ),

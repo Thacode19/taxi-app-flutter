@@ -39,6 +39,18 @@ service cloud.firestore {
     ).data.isActive == true;
 }
 
+    // During the staged rollout old drivers can still go online. Once the
+    // minimum is activated, only the version-checking API can set them online.
+    function legacyDriverOnlineAllowed() {
+      let path = /databases/$(database)/documents/appConfig/driverAndroid;
+      return !exists(path) || get(path).data.get('minimumBuild', -1) == 0;
+    }
+
+    match /appConfig/driverAndroid {
+      allow get: if isApprovedDriver();
+      allow list, create, update, delete: if false;
+    }
+
     function validPassengerRegistration() {
       let data = request.resource.data;
 
@@ -150,7 +162,8 @@ allow update: if isOwner(userId) &&
         request.resource.data.isOnline == false ||
         (
           resource.data.verificationStatus == 'approved' &&
-          resource.data.isActive == true
+          resource.data.isActive == true &&
+          legacyDriverOnlineAllowed()
         )
       )
     )

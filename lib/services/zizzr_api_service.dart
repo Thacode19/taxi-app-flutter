@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'driver_update_service.dart';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
@@ -294,7 +295,10 @@ class ZizzrApiService {
   static Future<Map<String, dynamic>> acceptRide({
     required String rideId,
   }) async {
-    return post('/api/rides/accept', {'rideId': rideId});
+    return post('/api/rides/accept', {
+      'rideId': rideId,
+      'appBuild': await DriverUpdateService.installedBuild(),
+    });
   }
 
   static Future<Map<String, dynamic>> cancelPassengerRide({

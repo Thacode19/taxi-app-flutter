@@ -1402,3 +1402,43 @@ test("Driver cannot skip arrived status", async () => {
     await testEnv.cleanup();
   }
 });
+test("Driver update policy blocks legacy online writes, permits offline, denies policy edits", async () => {
+  const testEnv = await initializeTestEnvironment({
+    projectId: "demo-taxi-security",
+    firestore: {
+      host: "127.0.0.1", port: 8085,
+      rules: readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8"),
+    },
+  });
+  const uid = "driver-update-policy-test";
+  try {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection("appConfig").doc("driverAndroid").delete();
+      await db.collection("users").doc(uid).set({
+        role: "driver", verificationStatus: "approved", isActive: true, isOnline: false,
+      });
+    });
+    const db = testEnv.authenticatedContext(uid).firestore();
+    const doc = db.collection("users").doc(uid);
+    const policy = db.collection("appConfig").doc("driverAndroid");
+    await assertSucceeds(doc.update({ isOnline: true }));
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await context.firestore().collection("appConfig").doc("driverAndroid").set({
+        minimumBuild: 3, latestBuild: 3,
+        downloadUrl: "https://github.com/Thacode19/taxi-app-flutter/releases/download/v1.0.1/zizzr-driver.apk",
+      });
+    });
+    await assertSucceeds(policy.get());
+    await assertFails(policy.update({ minimumBuild: 0 }));
+    await assertSucceeds(doc.update({ isOnline: false }));
+    await assertFails(doc.update({ isOnline: true }));
+  } finally {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await db.collection("appConfig").doc("driverAndroid").delete();
+      await db.collection("users").doc(uid).delete();
+    });
+    await testEnv.cleanup();
+  }
+});
