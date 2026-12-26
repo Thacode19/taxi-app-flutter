@@ -1,0 +1,16 @@
+"use strict";
+const assert = require("node:assert/strict");
+const { normalizePolicy, needsUpdate } = require("../driver_update_policy");
+const url = "https://github.com/Thacode19/taxi-app-flutter/releases/download/v1.0.1/zizzr-driver.apk";
+const staged = normalizePolicy({ minimumBuild: 0, latestBuild: 3, downloadUrl: url });
+const mandatory = normalizePolicy({ minimumBuild: 3, latestBuild: 3, downloadUrl: url });
+assert.equal(needsUpdate(normalizePolicy(undefined), undefined), false);
+assert.equal(needsUpdate(staged, undefined), false);
+assert.equal(needsUpdate(mandatory, 2), true);
+assert.equal(needsUpdate(mandatory, undefined), true);
+assert.equal(needsUpdate(mandatory, 3), false);
+assert.equal(needsUpdate(mandatory, 4), false);
+assert.equal(needsUpdate(mandatory, "3"), true);
+assert.throws(() => normalizePolicy({ minimumBuild: 4, latestBuild: 3, downloadUrl: url }));
+assert.throws(() => normalizePolicy({ minimumBuild: 3, latestBuild: 3, downloadUrl: "https://evil.example/file.apk" }));
+console.log("9 driver update policy checks passed.");

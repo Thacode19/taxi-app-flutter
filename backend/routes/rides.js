@@ -16,7 +16,12 @@ const {
 
 const { validateGpsMovement } = require("../gps_calculator");
 
+const {
+  POLICY_COLLECTION, POLICY_DOCUMENT, normalizePolicy, needsUpdate,
+} = require("../driver_update_policy");
 const router = express.Router();
+const driverPolicyRef = db.collection(POLICY_COLLECTION).doc(POLICY_DOCUMENT);
+const updateRequiredMessage = "Update Zizzr voordat je online gaat of een nieuwe rit accepteert.";
 const MAX_LOCATION_AGE_SECONDS = 30;
 
 class RideError extends Error {
@@ -1181,6 +1186,43 @@ return res.status(result.existing ? 200 : 201).json(result);
   });
 
 
+// Only availability and new ride acceptance are version-gated. Existing
+// rides can always be finished, cancelled or have their location updated.
+router.post("/driver-availability", requireAuth, async (req, res) => {
+  const { isOnline, appBuild } = req.body ?? {};
+  if (typeof isOnline !== "boolean") {
+    return res.status(400).json({ error: "Ongeldige beschikbaarheid." });
+  }
+  try {
+    const driverRef = db.collection("users").doc(req.user.uid);
+    await db.runTransaction(async (tx) => {
+      const driverSnap = await tx.get(driverRef);
+      const driver = driverSnap.data();
+      if (!driverSnap.exists || driver.role !== "driver" ||
+          (isOnline && (driver.verificationStatus !== "approved" || driver.isActive !== true))) {
+        throw new RideError(403, "Geen toegang tot deze actie.");
+      }
+      if (isOnline) {
+        const policy = await tx.get(driverPolicyRef);
+        if (needsUpdate(normalizePolicy(policy.data()), appBuild)) {
+          throw new RideError(426, updateRequiredMessage);
+        }
+      }
+      tx.update(driverRef, {
+        isOnline,
+        lastActive: FieldValue.serverTimestamp(),
+      });
+    });
+    return res.json({ success: true, isOnline });
+  } catch (error) {
+    if (error instanceof RideError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    console.error("Driver availability error:", error);
+    return res.status(503).json({ error: "Versiecontrole tijdelijk niet beschikbaar. Probeer opnieuw." });
+  }
+});
+
   router.post("/accept", requireAuth, async (req, res) => {
     try {
       const driverId = req.user.uid;
@@ -1234,6 +1276,11 @@ return res.status(result.existing ? 200 : 201).json(result);
 
         if (ride.status !== "searching" || ride.driverId != null) {
           throw new RideError(409, "Deze rit is niet meer beschikbaar.");
+        }
+
+        const policy = await tx.get(driverPolicyRef);
+        if (needsUpdate(normalizePolicy(policy.data()), req.body?.appBuild)) {
+          throw new RideError(426, updateRequiredMessage);
         }
 
         const activeQuery = db
